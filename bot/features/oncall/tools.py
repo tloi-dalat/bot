@@ -1,6 +1,5 @@
 import re
 import time
-from datetime import datetime, timezone
 from typing import Any
 
 from bot.ai.tools import Tool, ToolError, ToolResult, boolean, integer, string, tool
@@ -9,6 +8,8 @@ from bot.core.parts import Artifact, ImagePart
 from bot.core.redact import redact
 from bot.features.oncall import commands, format as fmt
 from bot.features.oncall.code_tools import build_code_tools
+from bot.features.oncall.memory_tools import build_memory_tools
+from bot.features.oncall.ops_tools import build_ops_tools
 from bot.insights.health import collect
 from bot.services import Services
 from bot.services.charts import Series, line_chart
@@ -38,7 +39,7 @@ def build_tools(services: Services, settings: Settings) -> list[Tool]:
         if matches:
             names = ', '.join(pod.metadata.name for pod in matches[:10])
             raise ToolError(f'{name} matches several pods: {names}. Pick one.')
-        raise ToolError(f'No pod named {name} in {namespace}. Use list_pods first.')
+        raise ToolError(f'No pod named {name} in {namespace}. Find it with kubectl get pods first.')
 
     async def read_logs(
         namespace: str, pod: str, container: str | None, lines: int, previous: bool, since_minutes: int | None,
@@ -49,51 +50,6 @@ def build_tools(services: Services, settings: Settings) -> list[Tool]:
             since_minutes * 60 if since_minutes else None,
         )
         return found.metadata.name, redact(text)
-
-    def ns_label(prefix: str) -> Any:
-        return lambda args: f'{prefix} {args.get("namespace", "")}'.strip()
-
-    @tool(
-        'list_pods',
-        'List pods in a namespace with phase, ready containers, restarts, age, and waiting or last-exit reasons.',
-        {
-            'namespace': string('Kubernetes namespace.', list(namespaces)),
-            'label_selector': string('Optional label selector, e.g. app.kubernetes.io/name=celery.'),
-        },
-        ('namespace',),
-        label=ns_label('pods'),
-        command=commands.get_pods,
-    )
-    async def list_pods(namespace: str, label_selector: str | None = None) -> str:
-        pods = await services.kube.pods(check_namespace(namespace), label_selector)
-        if not pods:
-            return f'No pods in {namespace}.'
-        now = datetime.now(timezone.utc)
-        return '\n'.join(fmt.pod_line(pod, now) for pod in sorted(pods, key=lambda p: p.metadata.name))
-
-    @tool(
-        'pod_logs',
-        f"Read the last lines of a pod's logs (at most {oncall.max_log_lines}). "
-        'A unique name prefix is enough. Use previous=true for the container that crashed before the restart.',
-        {
-            'namespace': string('Kubernetes namespace.', list(namespaces)),
-            'pod': string('Pod name or a unique prefix of it.'),
-            'container': string('Container name, if the pod has more than one.'),
-            'lines': integer('How many lines from the end.', 1, oncall.max_log_lines),
-            'previous': boolean('Read the previous (crashed) container instead of the current one.'),
-            'since_minutes': integer('Only lines from the last N minutes.', 1, 1440),
-        },
-        ('namespace', 'pod'),
-        label=lambda args: f'logs {args["namespace"]}/{args["pod"]}' + (' (previous)' if args.get('previous') else ''),
-        command=lambda args: commands.logs(args, oncall.max_log_lines),
-    )
-    async def pod_logs(
-        namespace: str, pod: str, container: str | None = None, lines: int = 100,
-        previous: bool = False, since_minutes: int | None = None,
-    ) -> str:
-        lines = max(1, min(lines, oncall.max_log_lines))
-        name, text = await read_logs(namespace, pod, container, lines, previous, since_minutes)
-        return f'Logs of {namespace}/{name}:\n{text}' if text.strip() else f'{namespace}/{name} has no log lines.'
 
     @tool(
         'attach_pod_logs',
@@ -119,58 +75,6 @@ def build_tools(services: Services, settings: Settings) -> list[Tool]:
         artifact = Artifact(f'{name}{suffix}.log', text.encode(), f'Logs of {namespace}/{name}')
         count = len(text.splitlines())
         return ToolResult(f'Attached {count} lines as {artifact.filename}.', artifacts=[artifact])
-
-    @tool(
-        'events',
-        'Recent Kubernetes events in a namespace, newest first, optionally only for one object.',
-        {
-            'namespace': string('Kubernetes namespace.', list(namespaces)),
-            'name': string('Only events about this object (pod, deployment...).'),
-            'warnings_only': boolean('Only Warning events.'),
-        },
-        ('namespace',),
-        label=ns_label('events'),
-        command=commands.get_events,
-    )
-    async def events(namespace: str, name: str | None = None, warnings_only: bool = False) -> str:
-        items = await services.kube.events(check_namespace(namespace), name)
-        if warnings_only:
-            items = [item for item in items if item.type == 'Warning']
-        items = sorted(items, key=fmt.event_time, reverse=True)[:30]
-        if not items:
-            return 'No matching events.'
-        now = datetime.now(timezone.utc)
-        return '\n'.join(fmt.event_line(item, now) for item in items)
-
-    @tool(
-        'workloads',
-        'Deployments and StatefulSets in a namespace: replicas, ready, updated, images and failing conditions.',
-        {'namespace': string('Kubernetes namespace.', list(namespaces))},
-        ('namespace',),
-        label=ns_label('workloads'),
-        command=lambda args: f'kubectl -n {commands.q(args["namespace"])} get deployments,statefulsets',
-    )
-    async def workloads(namespace: str) -> str:
-        check_namespace(namespace)
-        lines = []
-        for kind, items in (
-            ('Deployment', await services.kube.deployments(namespace)),
-            ('StatefulSet', await services.kube.statefulsets(namespace)),
-        ):
-            for item in items:
-                status = item.status
-                images = ', '.join(c.image for c in item.spec.template.spec.containers)
-                problems = [
-                    f'{c.type}={c.status} {c.reason or ""}: {c.message or ""}'.strip()
-                    for c in (status.conditions or []) if c.status != 'True'
-                ]
-                stale = item.metadata.generation != status.observed_generation
-                line = (
-                    f'{kind} {item.metadata.name}: want {item.spec.replicas}, ready {status.ready_replicas or 0}, '
-                    f'updated {status.updated_replicas or 0}{", rollout pending" if stale else ""}; {images}'
-                )
-                lines.append(f'{line}; {"; ".join(problems)}' if problems else line)
-        return '\n'.join(lines) or f'No workloads in {namespace}.'
 
     @tool(
         'active_alerts',
@@ -264,99 +168,6 @@ def build_tools(services: Services, settings: Settings) -> list[Tool]:
         )
 
     @tool(
-        'nodes',
-        'Node conditions (Ready, memory, disk and PID pressure), capacity and current CPU and memory use.',
-        label=lambda _: 'nodes',
-        command=lambda _: 'kubectl get nodes && kubectl top nodes',
-    )
-    async def nodes() -> str:
-        items = await services.kube.nodes()
-        try:
-            usage = {item['metadata']['name']: item['usage'] for item in await services.kube.node_metrics()}
-        except ToolError:
-            usage = {}
-        lines = []
-        for node in items:
-            name = node.metadata.name
-            conditions = {c.type: c.status for c in node.status.conditions or []}
-            flags = [key for key in ('MemoryPressure', 'DiskPressure', 'PIDPressure') if conditions.get(key) == 'True']
-            allocatable = node.status.allocatable
-            cpu = fmt.cpu_millicores(allocatable['cpu'])
-            memory = fmt.memory_bytes(allocatable['memory'])
-            used = usage.get(name)
-            use = ''
-            if used:
-                used_cpu = fmt.cpu_millicores(used['cpu'])
-                used_memory = fmt.memory_bytes(used['memory'])
-                use = f', using CPU {used_cpu / cpu:.0%} and memory {used_memory / memory:.0%} ({fmt.mib(used_memory)})'
-            lines.append(
-                f'{name}: Ready={conditions.get("Ready")}{", " + ", ".join(flags) if flags else ""}; '
-                f'allocatable {cpu / 1000:.1f} CPU, {fmt.mib(memory)}{use}',
-            )
-        return '\n'.join(lines)
-
-    @tool(
-        'top_pods',
-        'Pods using the most CPU or memory right now (metrics-server).',
-        {
-            'namespace': string('Only this namespace; leave out for all allowed namespaces.', list(namespaces)),
-            'sort_by': string('Sort key.', ['cpu', 'memory']),
-            'limit': integer('How many pods.', 1, 30),
-        },
-        label=lambda args: 'top pods' + (f' {args["namespace"]}' if args.get('namespace') else ''),
-        command=commands.top_pods,
-    )
-    async def top_pods(namespace: str | None = None, sort_by: str = 'cpu', limit: int = 10) -> str:
-        items = await services.kube.pod_metrics(check_namespace(namespace) if namespace else None)
-        rows = []
-        for item in items:
-            ns = item['metadata']['namespace']
-            if ns not in namespaces:
-                continue
-            cpu = sum(fmt.cpu_millicores(c['usage']['cpu']) for c in item['containers'])
-            memory = sum(fmt.memory_bytes(c['usage']['memory']) for c in item['containers'])
-            rows.append((ns, item['metadata']['name'], cpu, memory))
-        rows.sort(key=lambda row: row[2] if sort_by == 'cpu' else row[3], reverse=True)
-        if not rows:
-            return 'No pod metrics.'
-        return '\n'.join(f'{ns}/{name}: {cpu:.0f}m CPU, {fmt.mib(memory)}' for ns, name, cpu, memory in rows[:limit])
-
-    @tool(
-        'celery_queue',
-        'Length of the online-judge Celery queue, sampled twice 10 seconds apart, to see if it grows. '
-        'A growing queue with a running worker usually means the worker is stuck.',
-        label=lambda _: f'LLEN {settings.celery_queue}',
-        command=lambda _: f'redis-cli -n {settings.celery_redis_db} LLEN {settings.celery_queue}  # twice, 10s apart',
-    )
-    async def celery_queue() -> str:
-        first, second = await services.celery.sample(10)
-        trend = 'growing' if second > first else 'draining' if second < first else 'steady'
-        return f'Queue {settings.celery_queue}: {first} then {second} after 10s ({trend}).'
-
-    @tool(
-        'argocd_apps',
-        'Argo CD applications with their sync and health status and the last sync result.',
-        {'problems_only': boolean('Only apps that are not Synced and Healthy (default true).')},
-        label=lambda _: 'Argo CD',
-        command=lambda _: f'kubectl -n {settings.argocd_namespace} get applications',
-    )
-    async def argocd_apps(problems_only: bool = True) -> str:
-        apps = await services.kube.argocd_applications(settings.argocd_namespace)
-        lines = []
-        for app in sorted(apps, key=lambda a: a['metadata']['name']):
-            status = app.get('status', {})
-            sync = status.get('sync', {}).get('status', '?')
-            health = status.get('health', {}).get('status', '?')
-            if problems_only and sync == 'Synced' and health == 'Healthy':
-                continue
-            operation = status.get('operationState', {})
-            detail = f'; last sync {operation.get("phase")}: {operation.get("message", "")}' if operation else ''
-            lines.append(f'{app["metadata"]["name"]}: {sync}, {health}{detail}'[:400])
-        if not lines:
-            return 'All applications are Synced and Healthy.' if problems_only else 'No applications.'
-        return '\n'.join(lines)
-
-    @tool(
         'health_snapshot',
         'The same checks as the daily health report: alerts fired and pod restarts in the last 24h, node headroom, '
         'pods near their memory limit, recent deploys and Argo CD problems. Use it for "how is the server doing".',
@@ -385,7 +196,8 @@ def build_tools(services: Services, settings: Settings) -> list[Tool]:
         return ToolResult(f'Attached {safe}.', artifacts=[Artifact(safe, data)])
 
     return [
-        list_pods, pod_logs, attach_pod_logs, events, workloads, active_alerts, promql, promql_chart,
-        nodes, top_pods, celery_queue, argocd_apps, attach_file, health_snapshot,
+        attach_pod_logs, active_alerts, promql, promql_chart, attach_file, health_snapshot,
         *build_code_tools(services, settings),
+        *build_memory_tools(services),
+        *build_ops_tools(services, settings),
     ]

@@ -156,6 +156,10 @@ class LiveLog:
                 segment.files = [artifact.filename for artifact in result.artifacts]
         self._changed()
 
+    async def note(self, text: str) -> None:
+        self.segments.append(Segment('note', text=f'-# {text}'))
+        self._changed()
+
     async def close(self, note: str) -> None:
         self._closed = True
         if self._task:

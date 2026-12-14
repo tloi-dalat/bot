@@ -34,6 +34,7 @@ class Tool:
     func: ToolFunc
     label: LabelFunc
     command: LabelFunc
+    timeout: float | None = None
 
     def schema(self) -> dict[str, Any]:
         return {
@@ -75,6 +76,7 @@ def tool(
     required: tuple[str, ...] = (),
     label: LabelFunc | None = None,
     command: LabelFunc | None = None,
+    timeout: float | None = None,
 ) -> Callable[[ToolFunc], Tool]:
     def wrap(func: ToolFunc) -> Tool:
         return Tool(
@@ -85,6 +87,7 @@ def tool(
             func=func,
             label=label or (lambda _: name),
             command=command or (lambda args: f'{name} {args}' if args else name),
+            timeout=timeout,
         )
     return wrap
 
@@ -121,12 +124,13 @@ class Toolbox:
         item = self._tools.get(name)
         if item is None:
             return ToolResult(f'Unknown tool {name}.', is_error=True)
+        limit = item.timeout or self._timeout
         try:
-            result = await asyncio.wait_for(item.func(**arguments), self._timeout)
+            result = await asyncio.wait_for(item.func(**arguments), limit)
         except ToolError as error:
             return ToolResult(str(error), is_error=True)
         except TimeoutError:
-            return ToolResult(f'{name} timed out after {self._timeout:.0f} seconds.', is_error=True)
+            return ToolResult(f'{name} timed out after {limit:.0f} seconds.', is_error=True)
         except TypeError as error:
             return ToolResult(f'Bad arguments for {name}: {error}', is_error=True)
         except Exception as error:

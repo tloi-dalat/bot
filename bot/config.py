@@ -10,7 +10,6 @@ class OncallSettings:
     user_ids: frozenset[int]
     namespaces: tuple[str, ...]
     max_tool_calls: int
-    max_log_lines: int
     max_attached_log_lines: int
 
 
@@ -32,11 +31,6 @@ class Settings:
     prometheus_url: str
     alertmanager_url: str
     argocd_namespace: str
-    celery_redis_host: str
-    celery_redis_port: int
-    celery_redis_db: int
-    celery_redis_password: str
-    celery_queue: str
     github_app_id: str
     github_app_private_key: str
     github_owner: str
@@ -47,6 +41,13 @@ class Settings:
     health_report_channel_id: int | None
     health_report_time: str
     health_report_timezone: str
+    database_host: str
+    database_port: int
+    database_name: str
+    database_user: str
+    database_password: str
+    database_sslmode: str
+    permissions_file: str
     oncall: OncallSettings
 
 
@@ -74,11 +75,6 @@ def load() -> Settings:
         prometheus_url=env.str('PROMETHEUS_URL', 'http://prometheus.monitoring.svc.cluster.local:9090'),
         alertmanager_url=env.str('ALERTMANAGER_URL', 'http://alertmanager.monitoring.svc.cluster.local:9093'),
         argocd_namespace=env.str('ARGOCD_NAMESPACE', 'argocd'),
-        celery_redis_host=env.str('CELERY_REDIS_HOST', 'redis.online-judge.svc.cluster.local'),
-        celery_redis_port=env.int('CELERY_REDIS_PORT', 6379),
-        celery_redis_db=env.int('CELERY_REDIS_DB', 2),
-        celery_redis_password=env.str('CELERY_REDIS_PASSWORD', ''),
-        celery_queue=env.str('CELERY_QUEUE', 'celery'),
         github_app_id=env.str('GITHUB_APP_ID', ''),
         github_app_private_key=env.str('GITHUB_APP_PRIVATE_KEY', ''),
         github_owner=env.str('GITHUB_OWNER', ''),
@@ -89,13 +85,19 @@ def load() -> Settings:
         health_report_channel_id=env.int('HEALTH_REPORT_CHANNEL_ID', None),
         health_report_time=env.str('HEALTH_REPORT_TIME', '00:00'),
         health_report_timezone=env.str('HEALTH_REPORT_TIMEZONE', 'Asia/Ho_Chi_Minh'),
+        database_host=env.str('DATABASE_HOST', ''),
+        database_port=env.int('DATABASE_PORT', 5432),
+        database_name=env.str('DATABASE_NAME', 'bot'),
+        database_user=env.str('DATABASE_USER', 'bot'),
+        database_password=env.str('DATABASE_PASSWORD', ''),
+        database_sslmode=env.str('DATABASE_SSLMODE', 'prefer'),
+        permissions_file=env.str('PERMISSIONS_FILE', '/config/permissions.yaml'),
         oncall=OncallSettings(
             channel_ids=_ids(env, 'ONCALL_CHANNEL_IDS'),
             role_ids=_ids(env, 'ONCALL_ROLE_IDS'),
             user_ids=_ids(env, 'ONCALL_USER_IDS'),
             namespaces=tuple(env.list('ONCALL_NAMESPACES', default=[])),
             max_tool_calls=env.int('ONCALL_MAX_TOOL_CALLS', 15),
-            max_log_lines=env.int('ONCALL_MAX_LOG_LINES', 200),
             max_attached_log_lines=env.int('ONCALL_MAX_ATTACHED_LOG_LINES', 5000),
         ),
     )

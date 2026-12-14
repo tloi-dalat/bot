@@ -29,6 +29,9 @@ jobs:
     uses: tloi-dalat/reusable-workflow/.github/workflows/python-test-check.yaml@main
     with:
       python-version: '3.14'
+      setup: |
+        curl -sSf https://atlasgo.sh | sh
+        atlas schema apply --auto-approve --to file://schema --dev-url "docker://postgres/18/dev?search_path=public" --url "postgres://${DATABASE_USER}:${DATABASE_PASSWORD}@${DATABASE_HOST}:${DATABASE_PORT}/${DATABASE_NAME}?sslmode=disable&search_path=public"
 
   workflows:
     name: check-workflows

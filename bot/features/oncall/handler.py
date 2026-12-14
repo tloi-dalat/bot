@@ -5,13 +5,16 @@ from typing import TYPE_CHECKING
 
 import discord
 
-from bot.ai.tools import Toolbox
+from bot.ai.tools import ToolError, Toolbox
+from bot.core import approval
 from bot.core.access import Policy
 from bot.core.attachments import AttachmentLimits
 from bot.core.conversation import build_turns, strip_mention
 from bot.core.live import LiveLog
-from bot.core.parts import TextPart
+from bot.core.parts import TextPart, Turn
 from bot.core.reply import Reply, deliver
+from bot.features.oncall.context import Request, current
+from bot.features.oncall.memory_tools import format_recall, recall_label
 from bot.features.oncall.prompt import system_prompt
 from bot.features.oncall.tools import build_tools
 
@@ -21,13 +24,18 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 ICT = timezone(timedelta(hours=7))
-ANSWER_TIMEOUT = 300
+ANSWER_TIMEOUT = 600
 WORKING = '-# 🔎 Looking into it, follow along in the thread…'
 WORKING_INLINE = '-# 🔎 Looking into it…'
 
 
 def clock(now: datetime) -> str:
     return f'(Now: {now:%Y-%m-%d %H:%M} UTC, {now.astimezone(ICT):%H:%M} ICT.)'
+
+
+def recall_query(turns: list[Turn], limit: int = 2000) -> str:
+    texts = [part.text for turn in turns if turn.role == 'user' for part in turn.parts if isinstance(part, TextPart)]
+    return '\n'.join(texts)[-limit:]
 
 
 def thread_name(message: discord.Message, me: discord.abc.User) -> str:
@@ -65,6 +73,24 @@ class OncallHandler:
         placeholder = await message.reply(WORKING_INLINE, mention_author=False, allowed_mentions=allowed)
         return placeholder, LiveLog(message.channel, first=placeholder, tail=True)
 
+    async def _recall(self, turns: list[Turn], live: LiveLog) -> str:
+        memory = self.bot.services.memory
+        if not memory.enabled:
+            return ''
+        try:
+            recall = await memory.recall(recall_query(turns))
+        except ToolError:
+            log.warning('memory recall failed', exc_info=True)
+            await live.note('⚠️ memory unavailable')
+            return ''
+        label = recall_label(recall)
+        if not label:
+            return ''
+        intro = 'From memory (past incidents and saved notes; hints only, check them against live data):'
+        turns[-1].parts.insert(1, TextPart(f'{intro}\n{format_recall(recall)}'))
+        await live.note(f'🧠 remembered {label}')
+        return label
+
     async def handle(self, message: discord.Message) -> None:
         settings = self.bot.settings
         me = message.guild.me if message.guild else self.bot.user
@@ -74,7 +100,15 @@ class OncallHandler:
         turns[-1].parts.insert(0, TextPart(clock(datetime.now(timezone.utc))))
         placeholder, live = await self._live_log(message, me)
         live.start()
+        thread = live.destination if isinstance(live.destination, discord.Thread) else None
+        token = current.set(Request(
+            author=message.author.display_name,
+            message_url=message.jump_url,
+            thread_url=thread.jump_url if thread else placeholder.jump_url,
+            approve=lambda text: approval.ask(live.destination, self.policy, text),
+        ))
         try:
+            remembered = await self._recall(turns, live)
             async with asyncio.timeout(ANSWER_TIMEOUT):
                 result = await self.bot.services.agent.run(
                     self.system, turns, self.toolbox, settings.oncall.max_tool_calls, live,
@@ -88,5 +122,8 @@ class OncallHandler:
             await live.close('⚠️ failed')
             await placeholder.edit(content='Something went wrong while answering. Check the bot logs.')
             return
+        finally:
+            current.reset(token)
         await live.close(f'✅ done · {len(result.checks)} checks')
-        await deliver(placeholder, Reply(result.text, result.artifacts, result.footer()))
+        footer = ' · '.join(filter(None, [result.footer(), f'memory: {remembered}' if remembered else '']))
+        await deliver(placeholder, Reply(result.text, result.artifacts, footer))

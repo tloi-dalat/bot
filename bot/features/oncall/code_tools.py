@@ -45,7 +45,7 @@ def build_code_tools(services: Services, settings: Settings) -> list[Tool]:
         'matching lines with file and line number.',
         {
             'repo': string('Repository name.'),
-            'pattern': string('Extended regular expression, e.g. "def judge_submission" or "CELERY_.*TIMEOUT".'),
+            'pattern': string('Extended regular expression, e.g. "def judge_submission" or "SESSION_.*TIMEOUT".'),
             'path': string('Optional path or glob to limit the search, e.g. "judge/" or "*.py".'),
             'ignore_case': boolean('Case-insensitive search.'),
         },
