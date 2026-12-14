@@ -10,6 +10,7 @@ from bot.features.oncall import commands, format as fmt
 from bot.features.oncall.code_tools import build_code_tools
 from bot.features.oncall.memory_tools import build_memory_tools
 from bot.features.oncall.ops_tools import build_ops_tools
+from bot.features.oncall.web_tools import build_web_tools
 from bot.insights.health import collect
 from bot.services import Services
 from bot.services.charts import Series, line_chart
@@ -200,4 +201,5 @@ def build_tools(services: Services, settings: Settings) -> list[Tool]:
         *build_code_tools(services, settings),
         *build_memory_tools(services),
         *build_ops_tools(services, settings),
+        *build_web_tools(services, settings),
     ]

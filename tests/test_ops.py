@@ -17,16 +17,17 @@ from bot.services.shell import Shell
 from tests.test_oncall_tools import settings
 
 RULES = """
-allow:
-  - kubectl get *
-  - kubectl logs *
-  - grep *
-  - head *
-deny:
-  - kubectl * secret*
-  - env
-  - printenv*
-  - "* /proc/*/environ*"
+command:
+  allow:
+    - kubectl get *
+    - kubectl logs *
+    - grep *
+    - head *
+  deny:
+    - kubectl * secret*
+    - env
+    - printenv*
+    - "* /proc/*/environ*"
 """
 
 

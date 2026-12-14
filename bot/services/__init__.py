@@ -10,6 +10,7 @@ from bot.services.memory import Memory, conninfo
 from bot.services.prometheus import Alertmanager, Prometheus
 from bot.services.repos import Repos
 from bot.services.shell import Shell
+from bot.services.websearch import WebSearch
 
 
 class Services:
@@ -24,6 +25,7 @@ class Services:
             self.anthropic, settings.anthropic_model, settings.anthropic_max_tokens,
             thinking=thinking, effort=settings.anthropic_effort or None,
         )
+        self.web = WebSearch(self.anthropic, settings.anthropic_model)
         self.github = GitHubApp(
             self.http, settings.github_app_id, settings.github_app_private_key, settings.github_owner,
         )

@@ -15,9 +15,15 @@ UNSAFE = re.compile(r'\$\(|`|<\(|>\(|>|<|\n')
 
 
 @dataclass(frozen=True)
-class Permissions:
+class Rules:
     allow: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Permissions:
+    command: Rules = Rules()
+    web: Rules = Rules()
 
 
 @dataclass(frozen=True)
@@ -35,9 +41,26 @@ def load(path: str) -> Permissions:
         data = yaml.safe_load(file.read_text()) or {}
     except yaml.YAMLError as error:
         raise ToolError(f'The permissions file is not valid YAML: {error}') from error
-    allow = tuple(str(rule).strip() for rule in data.get('allow') or [] if str(rule).strip())
-    deny = tuple(str(rule).strip() for rule in data.get('deny') or [] if str(rule).strip())
-    return Permissions(allow, deny)
+    command = data.get('command') or {}
+    web = data.get('web') or {}
+    return Permissions(
+        Rules(patterns(command.get('allow')), patterns(command.get('deny'))),
+        Rules(domains(web.get('allow')), domains(web.get('deny'))),
+    )
+
+
+def patterns(values) -> tuple[str, ...]:
+    return tuple(str(value).strip() for value in values or [] if str(value).strip())
+
+
+def domains(values) -> tuple[str, ...]:
+    found: list[str] = []
+    for value in values or []:
+        text = str(value).strip().lower()
+        text = re.sub(r'^[a-z]+://', '', text).rstrip('/')
+        if text and ' ' not in text and text not in found:
+            found.append(text)
+    return tuple(found)
 
 
 def normalize(command: str) -> str:
@@ -79,11 +102,11 @@ def decide(command: str, permissions: Permissions) -> Verdict:
     parts = segments(command)
     whole = normalize(command)
     for text in [whole, *parts]:
-        rule = _matches(text, permissions.deny)
+        rule = _matches(text, permissions.command.deny)
         if rule:
             return Verdict('deny', f'matches the deny rule "{rule}"', parts)
     if UNSAFE.search(command):
         return Verdict('ask', 'uses redirection or command substitution', parts)
-    if parts and all(_matches(part, permissions.allow) for part in parts):
+    if parts and all(_matches(part, permissions.command.allow) for part in parts):
         return Verdict('allow', 'every part matches an allow rule', parts)
     return Verdict('ask', 'not covered by the allow rules', parts)
