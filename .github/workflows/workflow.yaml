@@ -1,0 +1,46 @@
+name: 'workflow'
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+
+concurrency:
+  group: workflow-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bot:
+    permissions:
+      contents: read
+      packages: write
+    uses: tloi-dalat/reusable-workflow/.github/workflows/build-push.yaml@main
+    with:
+      image: platform-bot
+      dockerfile: Dockerfile
+      push: ${{ github.event_name != 'pull_request' }}
+
+  deploy-dev:
+    if: github.ref == 'refs/heads/main'
+    needs: [bot]
+    permissions:
+      contents: read
+    uses: tloi-dalat/reusable-workflow/.github/workflows/dispatch.yaml@main
+    with:
+      apps: bot
+      namespace: platform
+      environment: development
+      version: ${{ needs.bot.outputs.version }}
+    secrets: inherit
+
+  production-values:
+    if: github.ref_type == 'tag'
+    needs: [bot]
+    permissions:
+      contents: write
+    uses: tloi-dalat/reusable-workflow/.github/workflows/production-values.yaml@main
+    with:
+      apps: bot
+      images: platform-bot
+      namespace: platform
+      version: ${{ needs.bot.outputs.version }}

@@ -1,0 +1,57 @@
+name: 'check'
+on:
+  pull_request:
+    branches: [main, release, 'releases/**']
+  schedule:
+    - cron: '23 2 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-check-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  flake8:
+    name: check-flake8
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: tloi-dalat/reusable-workflow/.github/workflows/flake8-check.yaml@main
+    with:
+      python-version: '3.14'
+      packages: 'setuptools<82 flake8 flake8-import-order flake8-commas flake8-logging-format flake8-quotes'
+
+  tests:
+    name: check-tests
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: tloi-dalat/reusable-workflow/.github/workflows/python-test-check.yaml@main
+    with:
+      python-version: '3.14'
+
+  workflows:
+    name: check-workflows
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: tloi-dalat/reusable-workflow/.github/workflows/workflow-lint.yaml@main
+
+  docker:
+    name: check-docker
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: tloi-dalat/reusable-workflow/.github/workflows/docker-build-check.yaml@main
+    with:
+      images: >-
+        [{"image": "platform-bot", "dockerfile": "Dockerfile"}]
+
+  dependencies:
+    name: check-dependencies
+    permissions:
+      contents: read
+    uses: tloi-dalat/reusable-workflow/.github/workflows/python-audit.yaml@main
+    with:
+      python-version: '3.14'
+      requirements: requirements.txt
