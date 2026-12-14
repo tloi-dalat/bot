@@ -1,0 +1,22 @@
+name: bot-test
+
+services:
+  postgres:
+    image: postgres:18.4
+    environment:
+      POSTGRES_USER: bot
+      POSTGRES_PASSWORD: bot
+      POSTGRES_DB: bot
+    ports:
+      - 15432:5432
+    healthcheck:
+      test:
+        - CMD
+        - pg_isready
+        - -U
+        - bot
+        - -d
+        - bot
+      interval: 5s
+      timeout: 5s
+      retries: 20
