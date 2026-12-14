@@ -1,3 +1,3 @@
 # bot
 
-Discord bot for on-call help and daily health reports.
+Discord bot for on-call help.

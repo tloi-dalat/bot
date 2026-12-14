@@ -38,9 +38,6 @@ class Settings:
     control_plane_repo: str
     repos_dir: str
     repos_sync_interval: int
-    health_report_channel_id: int | None
-    health_report_time: str
-    health_report_timezone: str
     database_host: str
     database_port: int
     database_name: str
@@ -61,7 +58,7 @@ def load() -> Settings:
     return Settings(
         environment=env.str('ENVIRONMENT', 'development'),
         log_level=env.str('LOG_LEVEL', 'INFO'),
-        features=tuple(env.list('FEATURES', default=['oncall', 'health'])),
+        features=tuple(env.list('FEATURES', default=['oncall'])),
         guild_ids=_ids(env, 'DISCORD_GUILD_IDS'),
         health_port=env.int('HEALTH_PORT', 8080),
         discord_token=env.str('DISCORD_TOKEN'),
@@ -82,9 +79,6 @@ def load() -> Settings:
         control_plane_repo=env.str('CONTROL_PLANE_REPO', 'control-plane'),
         repos_dir=env.str('REPOS_DIR', '/data/repos'),
         repos_sync_interval=env.int('REPOS_SYNC_INTERVAL', 600),
-        health_report_channel_id=env.int('HEALTH_REPORT_CHANNEL_ID', None),
-        health_report_time=env.str('HEALTH_REPORT_TIME', '00:00'),
-        health_report_timezone=env.str('HEALTH_REPORT_TIMEZONE', 'Asia/Ho_Chi_Minh'),
         database_host=env.str('DATABASE_HOST', ''),
         database_port=env.int('DATABASE_PORT', 5432),
         database_name=env.str('DATABASE_NAME', 'bot'),
