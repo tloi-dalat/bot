@@ -1,8 +1,6 @@
 from types import SimpleNamespace
 
-from bot.ai.agent import AgentResult
 from bot.ai.tools import ToolError
-from bot.features.health.report import HealthReport, parse_time
 from bot.insights.health import QUERIES, collect
 from tests.test_oncall_tools import settings
 
@@ -53,34 +51,3 @@ async def test_collect_snapshot():
     assert 'could not check near memory limit: Prometheus returned 503' in text
     assert 'Argo CD problem: online-judge-site: OutOfSync, Degraded' in text
     assert 'No Argo CD deploys in the last 24h.' in text
-
-
-class FakeAgent:
-    def __init__(self):
-        self.calls = []
-
-    async def run(self, system, turns, toolbox, max_tool_calls, observer=None):
-        self.calls.append((system, turns, toolbox.schemas(), max_tool_calls))
-        return AgentResult('⚠️ Worth a look: site OOM killed 3 times.')
-
-
-async def ready():
-    return None
-
-
-async def test_report_write():
-    agent = FakeAgent()
-    bot = SimpleNamespace(
-        settings=settings(), services=SimpleNamespace(**vars(services()), agent=agent), wait_until_ready=ready,
-    )
-    report = HealthReport(bot)
-    text, snapshot = await report.write()
-    assert text.startswith('⚠️')
-    system, turns, schemas, calls = agent.calls[0]
-    assert 'development cluster' in system and schemas == [] and calls == 0
-    assert turns[0].parts[0].text == snapshot
-
-
-def test_parse_time():
-    moment = parse_time('00:00', 'Asia/Ho_Chi_Minh')
-    assert (moment.hour, moment.minute, str(moment.tzinfo)) == (0, 0, 'Asia/Ho_Chi_Minh')

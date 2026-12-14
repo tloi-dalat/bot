@@ -20,8 +20,8 @@ def settings():
         argocd_namespace='argocd',
         github_app_id='', github_app_private_key='', github_owner='', github_repos=(),
         control_plane_repo='control-plane',
-        repos_dir='/tmp/repos', repos_sync_interval=600, health_report_channel_id=None, health_report_time='00:00',
-        health_report_timezone='Asia/Ho_Chi_Minh', database_host='', database_port=5432, database_name='bot',
+        repos_dir='/tmp/repos', repos_sync_interval=600,
+        database_host='', database_port=5432, database_name='bot',
         database_user='bot', database_password='', database_sslmode='prefer', permissions_file='',
         oncall=OncallSettings(
             channel_ids=frozenset(), role_ids=frozenset(), user_ids=frozenset(),

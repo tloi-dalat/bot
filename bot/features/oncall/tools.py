@@ -169,10 +169,10 @@ def build_tools(services: Services, settings: Settings) -> list[Tool]:
 
     @tool(
         'health_snapshot',
-        'The same checks as the daily health report: alerts fired and pod restarts in the last 24h, node headroom, '
+        'A health snapshot: alerts fired and pod restarts in the last 24h, node headroom, '
         'pods near their memory limit, recent deploys and Argo CD problems. Use it for "how is the server doing".',
         label=lambda _: 'health snapshot',
-        command=lambda _: 'promql + argocd: daily health checks',
+        command=lambda _: 'promql + argocd: health checks',
     )
     async def health_snapshot() -> str:
         return await collect(services, settings)
