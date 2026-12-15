@@ -16,10 +16,9 @@ table "memory_note" {
     type    = text
     default = ""
   }
-  column "author" {
-    null    = false
-    type    = text
-    default = ""
+  column "author_id" {
+    null = true
+    type = bigint
   }
   column "source_url" {
     null    = false

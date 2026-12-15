@@ -63,6 +63,7 @@ def _merge(turns: list[Turn]) -> list[Turn]:
             continue
         if merged and merged[-1].role == turn.role:
             merged[-1].parts.extend(turn.parts)
+            merged[-1].plain = '\n'.join(filter(None, [merged[-1].plain, turn.plain]))
         else:
             merged.append(turn)
     if merged and merged[0].role == 'assistant':
@@ -87,9 +88,11 @@ async def build_turns(
             continue
         if item.webhook_id is not None or item.author.bot:
             body = '\n\n'.join(filter(None, [item.content, *(embed_text(embed) for embed in item.embeds)]))
-            turns.append(Turn('user', [TextPart(f'Message from {item.author.display_name} (automated):\n{body}')]))
+            text = f'Message from {item.author.display_name} (automated):\n{body}'
+            turns.append(Turn('user', [TextPart(text)], body))
             continue
-        parts: list[Part] = [TextPart(f'{item.author.display_name}: {strip_mention(item, me)}')]
+        content = strip_mention(item, me)
+        parts: list[Part] = [TextPart(f'{item.author.display_name} (<@{item.author.id}>): {content}')]
         parts += await read_attachments(item, limits)
-        turns.append(Turn('user', parts))
+        turns.append(Turn('user', parts, content))
     return _merge(turns)

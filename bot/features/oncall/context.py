@@ -7,7 +7,7 @@ Approver = Callable[[str], Awaitable[tuple[bool, str]]]
 
 @dataclass(frozen=True)
 class Request:
-    author: str = ''
+    author_id: int | None = None
     message_url: str = ''
     thread_url: str = ''
     approve: Approver | None = None

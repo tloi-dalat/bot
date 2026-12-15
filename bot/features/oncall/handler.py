@@ -34,8 +34,7 @@ def clock(now: datetime) -> str:
 
 
 def recall_query(turns: list[Turn], limit: int = 2000) -> str:
-    texts = [part.text for turn in turns if turn.role == 'user' for part in turn.parts if isinstance(part, TextPart)]
-    return '\n'.join(texts)[-limit:]
+    return '\n'.join(turn.plain for turn in turns if turn.role == 'user' and turn.plain)[-limit:]
 
 
 def thread_name(message: discord.Message, me: discord.abc.User) -> str:
@@ -102,7 +101,7 @@ class OncallHandler:
         live.start()
         thread = live.destination if isinstance(live.destination, discord.Thread) else None
         token = current.set(Request(
-            author=message.author.display_name,
+            author_id=message.author.id,
             message_url=message.jump_url,
             thread_url=thread.jump_url if thread else placeholder.jump_url,
             approve=lambda text: approval.ask(live.destination, self.policy, text),

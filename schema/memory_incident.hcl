@@ -46,10 +46,9 @@ table "memory_incident" {
     type    = text
     default = ""
   }
-  column "resolved_by" {
-    null    = false
-    type    = text
-    default = ""
+  column "resolved_by_id" {
+    null = true
+    type = bigint
   }
   column "thread_url" {
     null    = false

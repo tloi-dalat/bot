@@ -22,13 +22,13 @@ def test_format_recall():
     recall = Recall(
         [Incident(title='Celery stuck', cause='Redis restart', fix='rollout restart', id=12, resolved_at=moment,
                   alertnames='CeleryQueue', thread_url='https://discord/x')],
-        [Note(text='Judges scaled down for the contest', scope='online-judge', author='quan', id=3,
+        [Note(text='Judges scaled down for the contest', scope='online-judge', author_id=7, id=3,
               created_at=moment, expires_at=moment + timedelta(days=3))],
     )
     text = format_recall(recall)
     assert 'incident #12 (2026-12-07): Celery stuck [CeleryQueue]' in text
     assert '  cause: Redis restart' in text and 'thread: https://discord/x' in text
-    assert 'note #3 (online-judge, by quan, 2026-12-07, until 2026-12-10): Judges scaled down' in text
+    assert 'note #3 (online-judge, by <@7>, 2026-12-07, until 2026-12-10): Judges scaled down' in text
     assert recall_label(recall) == 'incident #12, note #3'
 
 
@@ -63,8 +63,8 @@ async def test_incident_roundtrip(memory):
     assert saved.id == 1 and saved.resolved_at is not None
     found = await memory.search_incidents('celery queue growing in online-judge')
     assert [item.id for item in found] == [1]
-    updated = await memory.update_incident(1, {'cause': 'Redis restart broke the consumer', 'resolved_by': 'x'})
-    assert updated.cause == 'Redis restart broke the consumer' and updated.resolved_by == ''
+    updated = await memory.update_incident(1, {'cause': 'Redis restart broke the consumer', 'resolved_by_id': 9})
+    assert updated.cause == 'Redis restart broke the consumer' and updated.resolved_by_id is None
     assert [item.id for item in await memory.search_incidents('consumer')] == [1]
     assert await memory.delete('incident', 1) and not await memory.delete('incident', 1)
 
@@ -82,7 +82,7 @@ async def test_notes_expire(memory):
 async def test_memory_tools(memory):
     services = SimpleNamespace(memory=memory)
     box = Toolbox(build_memory_tools(services))
-    token = current.set(Request(author='quan', message_url='https://discord/m/1', thread_url='https://discord/t/1'))
+    token = current.set(Request(author_id=7, message_url='https://discord/m/1', thread_url='https://discord/t/1'))
     try:
         saved = await box.call('save_incident', {
             'title': 'Site OOM killed', 'cause': 'memory limit too low, password=hunter2', 'fix': 'raised limit',
@@ -93,7 +93,7 @@ async def test_memory_tools(memory):
         assert note.text.startswith('Saved as note #1, until ')
         found = await box.call('search_memory', {'query': 'OOM killed contest'})
         assert 'incident #1' in found.text and 'note #1' in found.text and 'hunter2' not in found.text
-        assert 'resolved by quan' in found.text and 'https://discord/t/1' in found.text
+        assert 'resolved by <@7>' in found.text and 'https://discord/t/1' in found.text
         missing = await box.call('forget', {'kind': 'note', 'id': 99})
         assert missing.is_error
         assert (await box.call('forget', {'kind': 'note', 'id': 1})).text == 'Forgot note #1.'

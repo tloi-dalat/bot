@@ -29,8 +29,8 @@ def format_incident(item: Incident, width: int = 600) -> str:
         value = (getattr(item, name) or '').strip()
         if value:
             lines.append(f'  {name.replace("_", " ")}: {value[:width]}')
-    if item.resolved_by:
-        lines.append(f'  resolved by {item.resolved_by}')
+    if item.resolved_by_id:
+        lines.append(f'  resolved by <@{item.resolved_by_id}>')
     if item.thread_url:
         lines.append(f'  thread: {item.thread_url}')
     return '\n'.join(lines)
@@ -38,7 +38,7 @@ def format_incident(item: Incident, width: int = 600) -> str:
 
 def format_note(item: Note) -> str:
     meta = ', '.join(filter(None, [
-        item.scope, f'by {item.author}' if item.author else '', _day(item.created_at),
+        item.scope, f'by <@{item.author_id}>' if item.author_id else '', _day(item.created_at),
         f'until {_day(item.expires_at)}' if item.expires_at else '',
     ]))
     return f'note #{item.id} ({meta}): {item.text}'
@@ -101,7 +101,7 @@ def build_memory_tools(services: Services) -> list[Tool]:
         item = await memory.save_incident(Incident(
             title=redact(title),
             started_at=_parse_time(started_at),
-            resolved_by=request.author,
+            resolved_by_id=request.author_id,
             thread_url=request.thread_url or request.message_url,
             **{name: redact(value) for name, value in fields.items() if name in INCIDENT_TEXT},
         ))
@@ -136,7 +136,7 @@ def build_memory_tools(services: Services) -> list[Tool]:
         request = current.get()
         expires = datetime.now(timezone.utc) + timedelta(days=expires_in_days) if expires_in_days else None
         item = await memory.add_note(Note(
-            text=redact(text), scope=redact(scope), author=request.author,
+            text=redact(text), scope=redact(scope), author_id=request.author_id,
             source_url=request.message_url, expires_at=expires,
         ))
         return f'Saved as note #{item.id}' + (f', until {expires:%Y-%m-%d}.' if expires else '.')
