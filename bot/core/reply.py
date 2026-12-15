@@ -66,7 +66,7 @@ async def deliver(placeholder: discord.Message, reply: Reply) -> discord.Message
     files = [to_file(artifact) for artifact in artifacts]
     allowed = discord.AllowedMentions.none()
     first_files = files[:MAX_FILES_PER_MESSAGE] if len(chunks) == 1 else []
-    await placeholder.edit(content=chunks[0], attachments=first_files, allowed_mentions=allowed)
+    await placeholder.edit(content=chunks[0], attachments=first_files, allowed_mentions=allowed, view=None)
     target = placeholder
     rest = files[len(first_files):]
     for index, chunk in enumerate(chunks[1:], start=1):

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
@@ -13,6 +14,7 @@ log = logging.getLogger(__name__)
 
 PREVIEW_LINES = 8
 PREVIEW_WIDTH = 160
+STATUS_WIDTH = 120
 FENCE = '```'
 
 
@@ -60,6 +62,35 @@ def render_segment(segment: Segment) -> str:
     return segment.text.strip()
 
 
+def one_line(text: str, width: int = STATUS_WIDTH) -> str:
+    text = ' '.join(text.split())
+    return text if len(text) <= width else text[:width - 1] + '…'
+
+
+def last_sentence(text: str) -> str:
+    text = text.strip()
+    sentences = [part for part in re.split(r'(?<=[.!?])\s+', text) if part]
+    if sentences and not text.endswith(('.', '!', '?', ':')):
+        sentences.pop()
+    return sentences[-1] if sentences else ''
+
+
+def segment_status(segment: Segment) -> str:
+    if segment.kind == 'tool':
+        if segment.status == 'running':
+            return f'$ {segment.command}'
+        return f'{"✅" if segment.status == "ok" else "⚠️"} {segment.label}'
+    if segment.kind == 'thinking':
+        sentence = last_sentence(segment.text)
+        return f'💭 {sentence}' if sentence else '💭 Thinking…'
+    return '✍️ Writing the answer…'
+
+
+def elapsed(seconds: float) -> str:
+    minutes, seconds = divmod(int(seconds), 60)
+    return f'{minutes}:{seconds:02d}'
+
+
 class LiveLog:
     def __init__(
         self,
@@ -82,6 +113,15 @@ class LiveLog:
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._loop())
+
+    def status(self) -> str:
+        current = next((segment for segment in reversed(self.segments) if segment.kind != 'note'), None)
+        return one_line(segment_status(current)) if current else '🔎 Looking into it…'
+
+    def status_line(self) -> str:
+        checks = sum(1 for segment in self.segments if segment.kind == 'tool')
+        noun = 'check' if checks == 1 else 'checks'
+        return f'-# {self.status()} · {checks} {noun} · {elapsed(time.monotonic() - self.started)}'
 
     def render(self) -> str:
         return '\n\n'.join(filter(None, (render_segment(segment) for segment in self.segments)))
