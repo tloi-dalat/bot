@@ -7,6 +7,7 @@ from bot.ai.agent import AgentResult
 from bot.ai.tools import ToolResult
 from bot.core.parts import Artifact, TextPart, Turn
 from bot.core.reply import Reply, deliver
+from bot.core.status import StatusLine
 from bot.features.oncall.handler import OncallHandler, WORKING, recall_query
 from bot.services.memory import Incident, Recall
 from tests.test_oncall_tools import settings
@@ -131,3 +132,27 @@ def test_recall_query_uses_message_text_only():
         Turn('user', [TextPart('quan (<@7>): still stuck')], 'still stuck'),
     ]
     assert recall_query(turns) == 'celery stuck\nstill stuck'
+
+
+async def test_approval_goes_to_the_channel_when_there_is_a_thread(monkeypatch):
+    calls = []
+
+    async def fake_ask_on(message, restore, policy, text):
+        calls.append((message, restore, text, status._lock.locked()))
+        return False, 'anh'
+
+    monkeypatch.setattr('bot.core.approval.ask_on', fake_ask_on)
+    services = SimpleNamespace(repos=SimpleNamespace(enabled=False, repos={}), memory=SimpleNamespace(enabled=False))
+    handler = OncallHandler(SimpleNamespace(settings=settings(), services=services))
+    live = SimpleNamespace(notes=[])
+
+    async def note(text):
+        live.notes.append(text)
+
+    live.note = note
+    placeholder = SimpleNamespace(content=WORKING)
+    status = StatusLine(placeholder, lambda: '-# $ kubectl get pods · 1 check · 0:05')
+    assert await handler._approve('Run?', live, status) == (False, 'anh')
+    assert calls == [(placeholder, '-# $ kubectl get pods · 1 check · 0:05', 'Run?', True)]
+    assert live.notes == ['🔐 waiting for approval in the channel', '❌ denied by anh']
+    assert status.shown == '' and not status._lock.locked()

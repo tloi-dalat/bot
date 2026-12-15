@@ -62,3 +62,20 @@ async def ask(
         except discord.HTTPException:
             log.warning('could not mark the approval as expired', exc_info=True)
     return approved, who
+
+
+async def ask_on(
+    message: discord.Message, restore: str, policy: Policy, text: str, timeout: float = 120,
+) -> tuple[bool, str]:
+    view = ApprovalView(policy, timeout)
+    try:
+        await message.edit(
+            content=f'🔐 {text}', view=view, allowed_mentions=discord.AllowedMentions.none(), suppress=True,
+        )
+        return await view.decision
+    finally:
+        view.stop()
+        try:
+            await message.edit(content=restore, view=None)
+        except discord.HTTPException:
+            log.warning('could not restore the message after an approval', exc_info=True)

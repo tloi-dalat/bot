@@ -1,8 +1,10 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from bot.core.live import LiveLog, preview
 from bot.core.parts import Artifact
 from bot.core.reply import MESSAGE_LIMIT
+from bot.core.status import StatusLine
 
 
 class FakeMessage:
@@ -72,3 +74,44 @@ async def test_live_log_tail_mode_uses_one_message():
     assert len(placeholder.content) <= MESSAGE_LIMIT
     assert 'check 29' in placeholder.content
     assert placeholder.content.count('```') % 2 == 0
+
+
+async def test_status_line_follows_the_latest_step(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr('bot.core.live.time.monotonic', lambda: clock[0])
+    live = LiveLog(SimpleNamespace())
+    assert live.status_line() == '-# 🔎 Looking into it… · 0 checks · 0:00'
+    await live.thinking('Checking the listener. Then the')
+    assert live.status() == '💭 Checking the listener.'
+    await live.tool_started('1', 'listener logs', 'kubectl -n platform logs\n  deploy/x --tail=80')
+    clock[0] = 165.0
+    assert live.status_line() == '-# $ kubectl -n platform logs deploy/x --tail=80 · 1 check · 1:05'
+    await live.tool_finished('1', SimpleNamespace(text='ok', is_error=True, artifacts=[]))
+    await live.note('memory: note #1')
+    assert live.status() == '⚠️ listener logs'
+    await live.thinking('Hmm')
+    assert live.status() == '💭 Thinking…'
+    await live.text('The runner')
+    assert live.status() == '✍️ Writing the answer…'
+    await live.thinking('x' * 300 + '.')
+    assert len(live.status()) == 120 and live.status().endswith('…')
+
+
+async def test_status_line_edits_only_when_useful(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr('bot.core.status.time.monotonic', lambda: clock[0])
+    message = SimpleNamespace(content='-# 🔎 Looking', edit=AsyncMock())
+    lines = ['-# $ kubectl get pods · 1 check · 0:01']
+    status = StatusLine(message, lambda: lines[0])
+    await status.update()
+    assert message.edit.await_count == 1
+    lines[0] = '-# $ kubectl get pods · 1 check · 0:03'
+    clock[0] = 2
+    await status.update()
+    assert message.edit.await_count == 1
+    clock[0] = 6
+    await status.update()
+    assert message.edit.await_count == 2
+    lines[0] = '-# 💭 Done. password=hunter2 · 1 check · 0:07'
+    await status.update()
+    assert message.edit.await_count == 3 and 'hunter2' not in message.edit.await_args.kwargs['content']

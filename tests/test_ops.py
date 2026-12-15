@@ -8,7 +8,7 @@ from aiohttp import web
 
 from bot.ai.tools import ToolError, Toolbox
 from bot.core.access import Policy
-from bot.core.approval import ApprovalView
+from bot.core.approval import ApprovalView, ask_on
 from bot.features.oncall.context import Request, current
 from bot.features.oncall.ops_tools import build_ops_tools
 from bot.services import permissions
@@ -144,6 +144,35 @@ async def test_approval_view_only_allows_policy():
     await view._decide(owner, True)
     assert await view.decision == (True, 'quan')
     assert 'approved by quan' in owner.response.edit_message.await_args.kwargs['content']
+
+
+def owner_interaction(message_content='🔐 Run?'):
+    owner = MagicMock()
+    owner.user = SimpleNamespace(id=7, roles=[], display_name='quan')
+    owner.message = SimpleNamespace(content=message_content)
+    owner.response.edit_message = AsyncMock()
+    return owner
+
+
+async def test_ask_on_edits_and_restores_the_message():
+    message = MagicMock()
+    message.edit = AsyncMock()
+    policy = Policy(user_ids=frozenset({7}))
+    task = asyncio.create_task(ask_on(message, 'working', policy, 'Run this?\n```\nkubectl delete pod x\n```'))
+    await asyncio.sleep(0)
+    first = message.edit.await_args_list[0].kwargs
+    assert first['content'].startswith('🔐 Run this?') and first['suppress'] is True
+    await first['view']._decide(owner_interaction(), True)
+    assert await task == (True, 'quan')
+    assert message.edit.await_args_list[-1].kwargs == {'content': 'working', 'view': None}
+
+    message.edit.reset_mock()
+    task = asyncio.create_task(ask_on(message, 'working', policy, 'Run?'))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert message.edit.await_args_list[-1].kwargs == {'content': 'working', 'view': None}
 
 
 async def test_network_checks():

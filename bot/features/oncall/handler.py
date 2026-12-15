@@ -14,6 +14,7 @@ from bot.core.live import LiveLog
 from bot.core.parts import TextPart, Turn
 from bot.core.redact import redact
 from bot.core.reply import Reply, deliver
+from bot.core.status import StatusLine
 from bot.features.oncall.context import Request, current
 from bot.features.oncall.memory_tools import format_recall, recall_label
 from bot.features.oncall.prompt import system_prompt
@@ -74,6 +75,16 @@ class OncallHandler:
         placeholder = await message.reply(WORKING_INLINE, mention_author=False, allowed_mentions=allowed)
         return placeholder, LiveLog(message.channel, first=placeholder, tail=True)
 
+    async def _approve(self, text: str, live: LiveLog, status: StatusLine | None) -> tuple[bool, str]:
+        if status is None:
+            return await approval.ask(live.destination, self.policy, text)
+        await live.note('🔐 waiting for approval in the channel')
+        async with status.paused():
+            approved, who = await approval.ask_on(status.message, status.current(), self.policy, text)
+        verdict = f'✅ approved by {who}' if approved else f'❌ denied by {who}' if who else '⌛ not approved in time'
+        await live.note(verdict)
+        return approved, who
+
     async def _recall(self, turns: list[Turn], live: LiveLog) -> str:
         memory = self.bot.services.memory
         if not memory.enabled:
@@ -103,18 +114,25 @@ class OncallHandler:
         live.start()
         thread = live.destination if isinstance(live.destination, discord.Thread) else None
         thread_url = thread.jump_url if thread else placeholder.jump_url
+        status = StatusLine(placeholder, live.status_line) if thread else None
         token = current.set(Request(
             author_id=message.author.id,
             message_url=message.jump_url,
             thread_url=thread_url,
-            approve=lambda text: approval.ask(live.destination, self.policy, text),
+            approve=lambda text: self._approve(text, live, status),
         ))
         try:
-            remembered = await self._recall(turns, live)
-            async with asyncio.timeout(ANSWER_TIMEOUT):
-                result = await self.bot.services.agent.run(
-                    self.system, turns, self.toolbox, settings.oncall.max_tool_calls, live,
-                )
+            if status:
+                status.start()
+            try:
+                remembered = await self._recall(turns, live)
+                async with asyncio.timeout(ANSWER_TIMEOUT):
+                    result = await self.bot.services.agent.run(
+                        self.system, turns, self.toolbox, settings.oncall.max_tool_calls, live,
+                    )
+            finally:
+                if status:
+                    await status.stop()
         except TimeoutError:
             await live.close('⚠️ timed out')
             await placeholder.edit(content=f'Gave up after {ANSWER_TIMEOUT} seconds. Ask something narrower.')
