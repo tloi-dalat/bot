@@ -37,9 +37,11 @@ async def test_build_turns_from_reply_chain():
     turns = await build_turns(follow, ME, 20, AttachmentLimits())
     assert [turn.role for turn in turns] == ['user', 'assistant', 'user']
     first = '\n'.join(part.text for part in turns[0].parts)
-    assert 'ContainerOOMKilled' in first and 'quan: why?' in first
+    assert 'ContainerOOMKilled' in first and 'quan (<@7>): why?' in first
+    assert turns[0].plain == '[FIRING] ContainerOOMKilled\nsite was OOM killed\nwhy?'
     assert turns[1].parts[0].text == 'Memory limit hit.'
-    assert turns[2].parts[0].text == 'quan: show me the chart'
+    assert turns[2].parts[0].text == 'quan (<@7>): show me the chart'
+    assert turns[2].plain == 'show me the chart'
 
 
 def test_addresses_reply_without_ping():

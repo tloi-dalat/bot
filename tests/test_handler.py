@@ -5,9 +5,9 @@ import discord
 
 from bot.ai.agent import AgentResult
 from bot.ai.tools import ToolResult
-from bot.core.parts import Artifact
+from bot.core.parts import Artifact, TextPart, Turn
 from bot.core.reply import Reply, deliver
-from bot.features.oncall.handler import OncallHandler, WORKING
+from bot.features.oncall.handler import OncallHandler, WORKING, recall_query
 from bot.services.memory import Incident, Recall
 from tests.test_oncall_tools import settings
 
@@ -114,3 +114,13 @@ async def test_deliver_long_answer_attaches_file():
     kwargs = placeholder.edit.await_args.kwargs
     assert kwargs['content'].endswith('-# checked: x')
     assert [file.filename for file in kwargs['attachments']] == ['answer.md']
+
+
+def test_recall_query_uses_message_text_only():
+    turns = [
+        Turn('user', [TextPart('(Now: 2026-12-15 10:00 UTC, 17:00 ICT.)'), TextPart('quan (<@7>): celery stuck')],
+             'celery stuck'),
+        Turn('assistant', [TextPart('Restart it.')]),
+        Turn('user', [TextPart('quan (<@7>): still stuck')], 'still stuck'),
+    ]
+    assert recall_query(turns) == 'celery stuck\nstill stuck'

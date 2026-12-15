@@ -28,7 +28,7 @@ class Incident:
     fix: str = ''
     failed_attempts: str = ''
     commands: str = ''
-    resolved_by: str = ''
+    resolved_by_id: int | None = None
     thread_url: str = ''
     started_at: datetime | None = None
     id: int | None = None
@@ -39,7 +39,7 @@ class Incident:
 class Note:
     text: str
     scope: str = ''
-    author: str = ''
+    author_id: int | None = None
     source_url: str = ''
     expires_at: datetime | None = None
     id: int | None = None
@@ -53,7 +53,7 @@ class Recall:
 
 
 INCIDENT_FIELDS = [f.name for f in fields(Incident) if f.name not in ('id', 'resolved_at')]
-EDITABLE_INCIDENT_FIELDS = tuple(name for name in INCIDENT_FIELDS if name not in ('resolved_by', 'thread_url'))
+EDITABLE_INCIDENT_FIELDS = tuple(name for name in INCIDENT_FIELDS if name not in ('resolved_by_id', 'thread_url'))
 
 
 def tsquery(text: str) -> str:
@@ -129,10 +129,10 @@ class Memory:
 
     async def add_note(self, note: Note) -> Note:
         rows = await self._fetch(
-            'INSERT INTO memory_note (text, scope, author, source_url, expires_at) '
-            'VALUES (%(text)s, %(scope)s, %(author)s, %(source_url)s, %(expires_at)s) RETURNING id, created_at',
+            'INSERT INTO memory_note (text, scope, author_id, source_url, expires_at) '
+            'VALUES (%(text)s, %(scope)s, %(author_id)s, %(source_url)s, %(expires_at)s) RETURNING id, created_at',
             {
-                'text': _clip(note.text), 'scope': _clip(note.scope), 'author': note.author,
+                'text': _clip(note.text), 'scope': _clip(note.scope), 'author_id': note.author_id,
                 'source_url': note.source_url, 'expires_at': note.expires_at,
             },
         )

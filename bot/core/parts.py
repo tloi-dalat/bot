@@ -28,6 +28,7 @@ Part = TextPart | ImagePart | DocumentPart
 class Turn:
     role: Literal['user', 'assistant']
     parts: list[Part] = field(default_factory=list)
+    plain: str = ''
 
 
 @dataclass(frozen=True)
