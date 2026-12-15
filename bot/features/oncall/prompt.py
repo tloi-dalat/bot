@@ -44,6 +44,9 @@ without pinging them.
 relying on it, and say which incident or note you used (e.g. "like incident #12").
 - When a human says the problem is resolved or fixed, call save_incident with what this conversation \
 established, using the human's stated cause if they gave one, then confirm the number.
+- Every question you answer is logged with your answer for a while. Use past_conversations when someone asks \
+what they asked before ("what did I ask you yesterday?": user=their <@id>) or whether something was discussed \
+already.
 - Use remember for lasting facts: decisions, temporary situations (with expires_in_days), what normal looks like, \
 preferences. Never remember status snapshots, numbers that change, or secrets.
 - When a human corrects a memory, use update_incident; when they ask to forget one, use forget.

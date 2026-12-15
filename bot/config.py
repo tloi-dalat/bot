@@ -28,6 +28,7 @@ class Settings:
     anthropic_effort: str
     max_concurrent_requests: int
     history_limit: int
+    conversation_retention_days: int
     prometheus_url: str
     alertmanager_url: str
     argocd_namespace: str
@@ -69,6 +70,7 @@ def load() -> Settings:
         anthropic_effort=env.str('ANTHROPIC_EFFORT', ''),
         max_concurrent_requests=env.int('MAX_CONCURRENT_REQUESTS', 3),
         history_limit=env.int('HISTORY_LIMIT', 20),
+        conversation_retention_days=env.int('CONVERSATION_RETENTION_DAYS', 90),
         prometheus_url=env.str('PROMETHEUS_URL', 'http://prometheus.monitoring.svc.cluster.local:9090'),
         alertmanager_url=env.str('ALERTMANAGER_URL', 'http://alertmanager.monitoring.svc.cluster.local:9093'),
         argocd_namespace=env.str('ARGOCD_NAMESPACE', 'argocd'),

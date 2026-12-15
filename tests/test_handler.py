@@ -39,7 +39,10 @@ class FakeMemory:
     enabled = True
 
     def __init__(self):
-        self.queries = []
+        self.queries, self.logged = [], []
+
+    async def log_conversation(self, conversation, retention_days):
+        self.logged.append((conversation, retention_days))
 
     async def recall(self, text):
         self.queries.append(text)
@@ -74,6 +77,10 @@ async def test_handler_recalls_memory():
     texts = [part.text for part in agent.turns[-1].parts]
     assert texts[1].startswith('From memory') and 'incident #7' in texts[1]
     assert placeholder.edit.await_args.kwargs['content'].endswith('-# checked: pods online-judge · memory: incident #7')
+    conversation, days = memory.logged[0]
+    assert (conversation.feature, conversation.user_id, conversation.question, conversation.answer, days) == (
+        'oncall', 7, 'is the judge ok?', 'Fine.', 90,
+    )
 
 
 async def test_handler_streams_to_thread_and_edits_answer():
