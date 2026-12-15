@@ -16,7 +16,7 @@ def settings():
         environment='development', log_level='INFO', features=('oncall',), guild_ids=frozenset(), health_port=8080,
         discord_token='x', anthropic_api_key='x', anthropic_model='m', anthropic_max_tokens=100,
         anthropic_thinking='adaptive', anthropic_effort='',
-        max_concurrent_requests=1, history_limit=20,
+        max_concurrent_requests=1, history_limit=20, persona='',
         conversation_retention_days=90, prometheus_url='http://p', alertmanager_url='http://a',
         argocd_namespace='argocd',
         github_app_id='', github_app_private_key='', github_owner='', github_repos=(),
@@ -106,3 +106,15 @@ async def test_attach_file_sanitizes_name(box):
 def test_format_helpers():
     assert fmt.ago(NOW - timedelta(hours=3, minutes=12), NOW) == '3h12m'
     assert fmt.short_number(12345) == '12.3k'
+
+
+def test_persona_is_added_only_when_set():
+    from bot.features.oncall.prompt import system_prompt
+
+    plain = system_prompt(settings())
+    assert '<persona>' not in plain
+    config = settings()
+    config = config.__class__(**{**config.__dict__, 'persona': 'Cheerful guitarist.'})
+    text = system_prompt(config)
+    assert text.startswith(plain) and '<persona>\nCheerful guitarist.\n</persona>' in text
+    assert 'Keep the persona out of tool inputs' in text
