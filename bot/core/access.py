@@ -10,9 +10,7 @@ class Policy:
     user_ids: frozenset[int] = frozenset()
 
     def allows_channel(self, channel: discord.abc.Messageable) -> bool:
-        channel_id = getattr(channel, 'id', None)
-        parent_id = getattr(channel, 'parent_id', None)
-        return channel_id in self.channel_ids or parent_id in self.channel_ids
+        return getattr(channel, 'id', None) in self.channel_ids
 
     def allows_author(self, author: discord.abc.User) -> bool:
         if author.id in self.user_ids:

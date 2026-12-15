@@ -41,7 +41,7 @@ def test_policy():
     other = SimpleNamespace(id=3)
     guild = object()
     assert policy.allows(SimpleNamespace(guild=guild, channel=channel, author=member))
-    assert policy.allows(SimpleNamespace(guild=guild, channel=thread, author=owner))
+    assert not policy.allows(SimpleNamespace(guild=guild, channel=thread, author=owner))
     assert not policy.allows(SimpleNamespace(guild=guild, channel=channel, author=stranger))
     assert not policy.allows(SimpleNamespace(guild=guild, channel=other, author=owner))
     assert not policy.allows(SimpleNamespace(guild=None, channel=channel, author=owner))
