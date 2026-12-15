@@ -12,11 +12,13 @@ from bot.core.attachments import AttachmentLimits
 from bot.core.conversation import build_turns, strip_mention
 from bot.core.live import LiveLog
 from bot.core.parts import TextPart, Turn
+from bot.core.redact import redact
 from bot.core.reply import Reply, deliver
 from bot.features.oncall.context import Request, current
 from bot.features.oncall.memory_tools import format_recall, recall_label
 from bot.features.oncall.prompt import system_prompt
 from bot.features.oncall.tools import build_tools
+from bot.services.memory import Conversation
 
 if TYPE_CHECKING:
     from bot.client import Bot
@@ -100,10 +102,11 @@ class OncallHandler:
         placeholder, live = await self._live_log(message, me)
         live.start()
         thread = live.destination if isinstance(live.destination, discord.Thread) else None
+        thread_url = thread.jump_url if thread else placeholder.jump_url
         token = current.set(Request(
             author_id=message.author.id,
             message_url=message.jump_url,
-            thread_url=thread.jump_url if thread else placeholder.jump_url,
+            thread_url=thread_url,
             approve=lambda text: approval.ask(live.destination, self.policy, text),
         ))
         try:
@@ -126,3 +129,17 @@ class OncallHandler:
         await live.close(f'✅ done · {len(result.checks)} checks')
         footer = ' · '.join(filter(None, [result.footer(), f'memory: {remembered}' if remembered else '']))
         await deliver(placeholder, Reply(result.text, result.artifacts, footer))
+        await self._log(message, turns[-1].plain, result.text, thread_url)
+
+    async def _log(self, message: discord.Message, question: str, answer: str, thread_url: str) -> None:
+        memory = self.bot.services.memory
+        if not memory.enabled:
+            return
+        try:
+            await memory.log_conversation(Conversation(
+                feature=self.name, user_id=message.author.id, channel_id=message.channel.id,
+                message_url=message.jump_url, thread_url=thread_url,
+                question=redact(question) or '(attachment only)', answer=redact(answer),
+            ), self.bot.settings.conversation_retention_days)
+        except Exception:
+            log.warning('could not log the conversation', exc_info=True)

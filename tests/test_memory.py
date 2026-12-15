@@ -6,8 +6,10 @@ import pytest
 
 from bot.ai.tools import Toolbox
 from bot.features.oncall.context import Request, current
-from bot.features.oncall.memory_tools import build_memory_tools, format_recall, recall_label
-from bot.services.memory import Incident, Memory, Note, Recall, conninfo, tsquery
+from bot.features.oncall.memory_tools import (
+    build_memory_tools, format_conversation, format_recall, recall_label, user_id,
+)
+from bot.services.memory import Conversation, Incident, Memory, Note, Recall, conninfo, tsquery
 
 
 def test_tsquery():
@@ -32,6 +34,15 @@ def test_format_recall():
     assert recall_label(recall) == 'incident #12, note #3'
 
 
+def test_format_conversation():
+    item = Conversation('oncall', 7, 'is the judge   ok?', 'Yes. ' * 100, id=4, thread_url='https://discord/t/4',
+                        created_at=datetime(2026, 12, 15, 9, 30, tzinfo=timezone.utc))
+    text = format_conversation(item, 40)
+    assert text.splitlines()[0] == 'conversation #4 (2026-12-15 09:30 UTC, <@7>, oncall): is the judge ok?'
+    assert text.splitlines()[1].endswith('…') and 'thread: https://discord/t/4' in text
+    assert user_id('<@123>') == 123 and user_id('') is None
+
+
 def database() -> str:
     return conninfo(
         os.environ.get('DATABASE_HOST', ''), int(os.environ.get('DATABASE_PORT', '5432')),
@@ -46,7 +57,7 @@ async def memory():
         pytest.skip('no test database (start compose.test.yaml and load .env.example)')
     store = Memory(database())
     try:
-        await store._fetch('TRUNCATE memory_incident, memory_note RESTART IDENTITY')
+        await store._fetch('TRUNCATE memory_incident, memory_note, memory_conversation RESTART IDENTITY')
     except Exception as error:
         await store.close()
         pytest.skip(f'memory tables missing, apply schema/ with atlas first: {error}')
@@ -79,6 +90,19 @@ async def test_notes_expire(memory):
     assert len(await memory.search_notes('')) == 2
 
 
+async def test_conversations(memory):
+    await memory.log_conversation(Conversation('oncall', 7, 'why is celery stuck?', 'Redis restarted.'), 90)
+    await memory.log_conversation(Conversation('oncall', 8, 'disk usage on chall?', '40%.'), 90)
+    await memory._fetch("UPDATE memory_conversation SET created_at = now() - interval '10 days' WHERE user_id = 8")
+    assert [c.user_id for c in await memory.conversations()] == [7]
+    assert [c.user_id for c in await memory.conversations(days=30)] == [7, 8]
+    assert [c.question for c in await memory.conversations('celery redis', days=30)] == ['why is celery stuck?']
+    assert await memory.conversations(user_id=8) == []
+    await memory.log_conversation(Conversation('oncall', 7, 'and now?'), 5)
+    assert [c.user_id for c in await memory.conversations(days=30)] == [7, 7]
+    assert await memory.delete('conversation', 1)
+
+
 async def test_memory_tools(memory):
     services = SimpleNamespace(memory=memory)
     box = Toolbox(build_memory_tools(services))
@@ -94,6 +118,10 @@ async def test_memory_tools(memory):
         found = await box.call('search_memory', {'query': 'OOM killed contest'})
         assert 'incident #1' in found.text and 'note #1' in found.text and 'hunter2' not in found.text
         assert 'resolved by <@7>' in found.text and 'https://discord/t/1' in found.text
+        await memory.log_conversation(Conversation('oncall', 7, 'is the contest ready?', 'Yes.'), 90)
+        recent = await box.call('past_conversations', {'user': '<@7>'})
+        assert 'conversation #1' in recent.text and 'is the contest ready?' in recent.text
+        assert (await box.call('past_conversations', {'user': '<@8>'})).text == 'No matching conversations.'
         missing = await box.call('forget', {'kind': 'note', 'id': 99})
         assert missing.is_error
         assert (await box.call('forget', {'kind': 'note', 'id': 1})).text == 'Forgot note #1.'

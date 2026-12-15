@@ -1,10 +1,11 @@
+import re
 from datetime import datetime, timedelta, timezone
 
 from bot.ai.tools import Tool, ToolError, integer, string, tool
 from bot.core.redact import redact
 from bot.features.oncall.context import current
 from bot.services import Services
-from bot.services.memory import Incident, Note, Recall
+from bot.services.memory import Conversation, Incident, Note, Recall
 
 INCIDENT_TEXT = {
     'symptoms': 'What people saw: alerts, errors, slow pages.',
@@ -42,6 +43,26 @@ def format_note(item: Note) -> str:
         f'until {_day(item.expires_at)}' if item.expires_at else '',
     ]))
     return f'note #{item.id} ({meta}): {item.text}'
+
+
+def _short(text: str, width: int) -> str:
+    text = ' '.join(text.split())
+    return text if len(text) <= width else text[:width - 1] + '…'
+
+
+def format_conversation(item: Conversation, width: int = 300) -> str:
+    when = f'{item.created_at:%Y-%m-%d %H:%M} UTC' if item.created_at else '?'
+    lines = [f'conversation #{item.id} ({when}, <@{item.user_id}>, {item.feature}): {_short(item.question, width)}']
+    if item.answer:
+        lines.append(f'  answer: {_short(item.answer, width)}')
+    if item.thread_url:
+        lines.append(f'  thread: {item.thread_url}')
+    return '\n'.join(lines)
+
+
+def user_id(value: str) -> int | None:
+    digits = re.sub(r'\D', '', value or '')
+    return int(digits) if digits else None
 
 
 def format_recall(recall: Recall) -> str:
@@ -84,6 +105,24 @@ def build_memory_tools(services: Services) -> list[Tool]:
         notes = await memory.search_notes(query, 8) if kind in ('all', 'note') else []
         text = format_recall(Recall(incidents, notes))
         return text or 'Nothing in memory matches.'
+
+    @tool(
+        'past_conversations',
+        'Questions people asked you before and your answers, newest first or best match for a query. Use it when '
+        'someone asks what they or others asked earlier, or whether something was discussed before.',
+        {
+            'query': string('Keywords to match. Leave empty for the most recent.'),
+            'user': string('Only this person, as <@id> or the numeric id. Leave empty for everyone.'),
+            'days': integer('How far back to look (default 7).', 1, 365),
+            'limit': integer('How many (default 10).', 1, 20),
+        },
+        (),
+        label=lambda args: 'past conversations',
+        command=lambda args: f'memory conversations: {args.get("query") or "recent"} {args.get("user") or ""}'.strip(),
+    )
+    async def past_conversations(query: str = '', user: str = '', days: int = 7, limit: int = 10) -> str:
+        items = await memory.conversations(query, user_id(user), days, limit)
+        return '\n'.join(format_conversation(item) for item in items) or 'No matching conversations.'
 
     @tool(
         'save_incident',
@@ -143,8 +182,8 @@ def build_memory_tools(services: Services) -> list[Tool]:
 
     @tool(
         'forget',
-        'Delete an incident or note from memory when a human asks to forget it or it is wrong.',
-        {'kind': string('What to delete.', ['incident', 'note']), 'id': integer('Its number.', 1)},
+        'Delete an incident, note or logged conversation from memory when a human asks to forget it or it is wrong.',
+        {'kind': string('What to delete.', ['incident', 'note', 'conversation']), 'id': integer('Its number.', 1)},
         ('kind', 'id'),
         label=lambda args: f'forget {args.get("kind")} #{args.get("id")}',
         command=lambda args: f'memory forget {args.get("kind")} #{args.get("id")}',
@@ -154,4 +193,4 @@ def build_memory_tools(services: Services) -> list[Tool]:
             raise ToolError(f'No {kind} #{id}.')
         return f'Forgot {kind} #{id}.'
 
-    return [search_memory, save_incident, update_incident, remember, forget]
+    return [search_memory, past_conversations, save_incident, update_incident, remember, forget]

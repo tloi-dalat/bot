@@ -47,6 +47,19 @@ class Note:
 
 
 @dataclass
+class Conversation:
+    feature: str
+    user_id: int
+    question: str
+    answer: str = ''
+    channel_id: int | None = None
+    message_url: str = ''
+    thread_url: str = ''
+    id: int | None = None
+    created_at: datetime | None = None
+
+
+@dataclass
 class Recall:
     incidents: list[Incident] = field(default_factory=list)
     notes: list[Note] = field(default_factory=list)
@@ -140,9 +153,9 @@ class Memory:
         return note
 
     async def delete(self, kind: str, item_id: int) -> bool:
-        table = {'incident': 'memory_incident', 'note': 'memory_note'}.get(kind)
+        table = {'incident': 'memory_incident', 'note': 'memory_note', 'conversation': 'memory_conversation'}.get(kind)
         if table is None:
-            raise ToolError('kind must be incident or note.')
+            raise ToolError('kind must be incident, note or conversation.')
         rows = await self._fetch(
             sql.SQL('DELETE FROM {} WHERE id = %s RETURNING id').format(sql.Identifier(table)), (item_id,),
         )
@@ -176,6 +189,48 @@ class Memory:
             )
         return [_note(row) for row in rows]
 
+    async def log_conversation(self, conversation: Conversation, retention_days: int) -> Conversation:
+        rows = await self._fetch(
+            'INSERT INTO memory_conversation '
+            '(feature, user_id, channel_id, message_url, thread_url, question, answer) VALUES '
+            '(%(feature)s, %(user_id)s, %(channel_id)s, %(message_url)s, %(thread_url)s, %(question)s, %(answer)s) '
+            'RETURNING id, created_at',
+            {
+                'feature': conversation.feature, 'user_id': conversation.user_id,
+                'channel_id': conversation.channel_id, 'message_url': conversation.message_url,
+                'thread_url': conversation.thread_url, 'question': _clip(conversation.question),
+                'answer': _clip(conversation.answer),
+            },
+        )
+        conversation.id, conversation.created_at = rows[0]['id'], rows[0]['created_at']
+        await self._fetch(
+            'DELETE FROM memory_conversation WHERE created_at < now() - make_interval(days => %s)',
+            (retention_days,),
+        )
+        return conversation
+
+    async def conversations(
+        self, text: str = '', user_id: int | None = None, days: int = 7, limit: int = 10,
+    ) -> list[Conversation]:
+        query = tsquery(text)
+        filters = ['created_at > now() - make_interval(days => %(days)s)']
+        if user_id is not None:
+            filters.append('user_id = %(user_id)s')
+        where = ' AND '.join(filters)
+        params = {'q': query, 'user_id': user_id, 'days': days, 'limit': limit}
+        if query:
+            rows = await self._fetch(
+                f"SELECT *, ts_rank(search, to_tsquery('simple', %(q)s)) AS rank FROM memory_conversation "
+                f"WHERE {where} AND search @@ to_tsquery('simple', %(q)s) "
+                'ORDER BY rank DESC, created_at DESC LIMIT %(limit)s',
+                params,
+            )
+        else:
+            rows = await self._fetch(
+                f'SELECT * FROM memory_conversation WHERE {where} ORDER BY created_at DESC LIMIT %(limit)s', params,
+            )
+        return [_conversation(row) for row in rows]
+
     async def recall(self, text: str) -> Recall:
         return Recall(await self.search_incidents(text), await self.search_notes(text))
 
@@ -186,6 +241,10 @@ def _incident(row: dict[str, Any]) -> Incident:
 
 def _note(row: dict[str, Any]) -> Note:
     return Note(**{f.name: row.get(f.name) for f in fields(Note) if f.name in row})
+
+
+def _conversation(row: dict[str, Any]) -> Conversation:
+    return Conversation(**{f.name: row.get(f.name) for f in fields(Conversation) if f.name in row})
 
 
 def conninfo(host: str, port: int, name: str, user: str, password: str, sslmode: str) -> str:
