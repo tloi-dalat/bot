@@ -118,4 +118,4 @@ def test_persona_is_added_only_when_set():
     text = system_prompt(config)
     assert '<persona>\nCheerful guitarist.\n</persona>' in text and 'never in tool inputs' in text
     assert 'you are still this on-call assistant' in text
-    assert text.index('<persona>') < text.index('The cluster:') and len(text) > len(plain)
+    assert text.index('</examples>') < text.index('<persona>') < text.index('Security:') and len(text) > len(plain)
