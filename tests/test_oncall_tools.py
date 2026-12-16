@@ -116,5 +116,6 @@ def test_persona_is_added_only_when_set():
     config = settings()
     config = config.__class__(**{**config.__dict__, 'persona': 'Cheerful guitarist.'})
     text = system_prompt(config)
-    assert text.startswith(plain) and '<persona>\nCheerful guitarist.\n</persona>' in text
-    assert 'Keep the persona out of tool inputs' in text
+    assert '<persona>\nCheerful guitarist.\n</persona>' in text and 'never in tool inputs' in text
+    assert 'you are still this on-call assistant' in text
+    assert text.index('<persona>') < text.index('The cluster:') and len(text) > len(plain)

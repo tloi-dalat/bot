@@ -45,9 +45,14 @@ def services():
 
 async def test_collect_snapshot():
     text = await collect(services(), settings())
-    assert 'ContainerOOMKilled [warning] in online-judge: still firing' in text
-    assert 'online-judge/site-1: 3 restarts (OOMKilled)' in text
-    assert 'chall: CPU peak 91%' in text and 'disk' not in text
-    assert 'could not check near memory limit: Prometheus returned 503' in text
-    assert 'Argo CD problem: online-judge-site: OutOfSync, Degraded' in text
-    assert 'No Argo CD deploys in the last 24h.' in text
+    worth, normal, deploys = text.split('\n\n')[1:]
+    assert worth.splitlines() == [
+        'Worth a look:',
+        '- ContainerOOMKilled [warning] in online-judge is still firing',
+        '- online-judge/site-1: 3 restarts in the last 24h (OOMKilled)',
+        '- chall: CPU peak 91% in the last 24h',
+        '- could not check near memory limit: Prometheus returned 503',
+        '- Argo CD problem: online-judge-site: OutOfSync, Degraded',
+    ]
+    assert normal == ('Normal: chall: memory peak 62% in the last 24h; pods request 70% of allocatable cpu.')
+    assert 'disk' not in text and deploys == 'Deploys:\nNo Argo CD deploys in the last 24h.'

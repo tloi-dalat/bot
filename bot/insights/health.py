@@ -45,20 +45,29 @@ QUERIES = {
 }
 
 
+LIMITS = {'cpu_peak': 0.8, 'memory_peak': 0.85, 'requests': 0.8, 'disk': 0.8}
+
+
 def _percent(value: str) -> str:
     return f'{float(value):.0%}'
+
+
+def _high(name: str, value: str) -> bool:
+    return float(value) >= LIMITS[name]
 
 
 def _vector(data: dict[str, Any]) -> list[tuple[dict[str, str], str]]:
     return [(item['metric'], item['value'][1]) for item in data.get('result', [])]
 
 
-async def _section(title: str, build: Callable[[], Awaitable[list[str]]]) -> str:
+Finding = tuple[bool, str]
+
+
+async def _check(name: str, build: Callable[[], Awaitable[list[Finding]]]) -> list[Finding]:
     try:
-        lines = await build()
+        return await build()
     except ToolError as error:
-        lines = [f'could not check: {error}']
-    return f'## {title}\n' + ('\n'.join(f'- {line}' for line in lines) if lines else '- nothing to report')
+        return [(True, f'could not check {name}: {error}')]
 
 
 async def collect(services: Services, settings: Settings) -> str:
@@ -67,64 +76,83 @@ async def collect(services: Services, settings: Settings) -> str:
     async def query(name: str) -> list[tuple[dict[str, str], str]]:
         return _vector(await prometheus.query(QUERIES[name]))
 
-    async def alerts() -> list[str]:
+    async def alerts() -> list[Finding]:
         firing_now = {
             (alert['labels'].get('alertname'), alert['labels'].get('namespace'))
             for alert in await services.alertmanager.alerts(include_silenced=False)
         }
-        lines = []
+        found: list[Finding] = []
         for metric, _ in sorted(await query('alerts'), key=lambda row: row[0].get('alertname', '')):
             key = (metric.get('alertname'), metric.get('namespace'))
-            state = 'still firing' if key in firing_now else 'resolved'
             where = f' in {metric["namespace"]}' if metric.get('namespace') else ''
-            lines.append(f'{metric.get("alertname")} [{metric.get("severity", "-")}]{where}: {state}')
-        return lines
+            name = f'{metric.get("alertname")} [{metric.get("severity", "-")}]{where}'
+            if key in firing_now:
+                found.append((True, f'{name} is still firing'))
+            else:
+                found.append((False, f'{name} fired in the last {WINDOW} and resolved'))
+        return found or [(False, f'no alerts fired in the last {WINDOW}')]
 
-    async def restarts() -> list[str]:
+    async def restarts() -> list[Finding]:
         oom = {(m.get('namespace'), m.get('pod')) for m, _ in await query('oom')}
-        lines = []
+        found: list[Finding] = []
         for metric, value in sorted(await query('restarts'), key=lambda row: -float(row[1])):
             key = (metric.get('namespace'), metric.get('pod'))
-            lines.append(f'{key[0]}/{key[1]}: {float(value):.0f} restarts' + (' (OOMKilled)' if key in oom else ''))
-        return lines
+            reason = ' (OOMKilled)' if key in oom else ''
+            found.append((True, f'{key[0]}/{key[1]}: {float(value):.0f} restarts in the last {WINDOW}{reason}'))
+        return found or [(False, f'no pod restarts in the last {WINDOW}')]
 
-    async def headroom() -> list[str]:
-        lines: list[str] = []
+    async def headroom() -> list[Finding]:
+        found: list[Finding] = []
 
         async def rows(name: str) -> list[tuple[dict[str, str], str]]:
             try:
                 return await query(name)
             except ToolError as error:
-                lines.append(f'could not check {name.replace("_", " ")}: {error}')
+                found.append((True, f'could not check {name.replace("_", " ")}: {error}'))
                 return []
 
-        lines += [f'{m.get("instance")}: CPU peak {_percent(v)}' for m, v in await rows('cpu_peak')]
-        lines += [f'{m.get("instance")}: memory peak {_percent(v)}' for m, v in await rows('memory_peak')]
-        lines += [f'requests vs allocatable {m.get("resource")}: {_percent(v)}' for m, v in await rows('requests')]
-        lines += [
-            f'disk {m.get("mountpoint")} on {m.get("instance")}: {_percent(v)} used'
+        found += [(_high('cpu_peak', v), f'{m.get("instance")}: CPU peak {_percent(v)} in the last {WINDOW}')
+                  for m, v in await rows('cpu_peak')]
+        found += [(_high('memory_peak', v), f'{m.get("instance")}: memory peak {_percent(v)} in the last {WINDOW}')
+                  for m, v in await rows('memory_peak')]
+        found += [(_high('requests', v), f'pods request {_percent(v)} of allocatable {m.get("resource")}')
+                  for m, v in await rows('requests')]
+        found += [
+            (_high('disk', v), f'disk {m.get("mountpoint")} on {m.get("instance")}: {_percent(v)} used')
             for m, v in await rows('disk') if float(v) >= 0.5
         ]
-        lines += [
-            f'{m.get("namespace")}/{m.get("pod")} ({m.get("container")}): {_percent(v)} of its memory limit'
+        found += [
+            (True, f'{m.get("namespace")}/{m.get("pod")} ({m.get("container")}) uses {_percent(v)} '
+                   'of its memory limit')
             for m, v in await rows('near_memory_limit')
         ]
-        return lines
+        return found
 
-    async def changes() -> list[str]:
-        revisions = await recent_changes(
-            services.kube, services.repos, settings.argocd_namespace, settings.control_plane_repo, 24,
-        )
-        text = format_changes(revisions, 24)
+    async def argocd() -> list[Finding]:
         problems = argocd_problems(await services.kube.argocd_applications(settings.argocd_namespace))
-        lines = text.splitlines()
-        lines += [f'Argo CD problem: {line}' for line in problems] or ['all Argo CD apps Synced and Healthy']
-        return lines
+        found = [(True, f'Argo CD problem: {line}') for line in problems]
+        return found or [(False, 'all Argo CD apps Synced and Healthy')]
 
-    sections = await asyncio.gather(
-        _section(f'Alerts fired in the last {WINDOW}', alerts),
-        _section(f'Pod restarts in the last {WINDOW}', restarts),
-        _section('Headroom', headroom),
-        _section(f'Deploys in the last {WINDOW} and Argo CD', changes),
+    async def deploys() -> list[str]:
+        try:
+            revisions = await recent_changes(
+                services.kube, services.repos, settings.argocd_namespace, settings.control_plane_repo, 24,
+            )
+        except ToolError as error:
+            return [f'could not check deploys: {error}']
+        return format_changes(revisions, 24).splitlines()
+
+    groups = await asyncio.gather(
+        _check('alerts', alerts), _check('restarts', restarts), _check('headroom', headroom),
+        _check('Argo CD', argocd),
     )
-    return f'# Health snapshot: {settings.environment}\n\n' + '\n\n'.join(sections)
+    findings = [finding for group in groups for finding in group]
+    notable = [text for flagged, text in findings if flagged]
+    normal = [text for flagged, text in findings if not flagged]
+    parts = [f'Health snapshot of the {settings.environment} cluster.']
+    listed = '\n'.join(f'- {line}' for line in notable)
+    parts.append(f'Worth a look:\n{listed}' if notable else 'Worth a look: nothing.')
+    if normal:
+        parts.append('Normal: ' + '; '.join(normal) + '.')
+    parts.append('Deploys:\n' + '\n'.join(await deploys()))
+    return '\n\n'.join(parts)
