@@ -26,6 +26,7 @@ class Rules:
 class Permissions:
     command: Rules = Rules()
     web: Rules = Rules()
+    host: Rules = Rules()
 
 
 @dataclass(frozen=True)
@@ -45,9 +46,11 @@ def load(path: str) -> Permissions:
         raise ToolError(f'The permissions file is not valid YAML: {error}') from error
     command = data.get('command') or {}
     web = data.get('web') or {}
+    host = data.get('host') or {}
     return Permissions(
         Rules(patterns(command.get('allow')), patterns(command.get('deny'))),
         Rules(domains(web.get('allow')), domains(web.get('deny'))),
+        Rules(patterns(host.get('allow')), patterns(host.get('deny'))),
     )
 
 
@@ -122,7 +125,8 @@ def _matches(text: str, rules: tuple[str, ...]) -> str | None:
     return None
 
 
-def decide(command: str, permissions: Permissions) -> Verdict:
+def decide(command: str, permissions: Permissions, kind: Literal['command', 'host'] = 'command') -> Verdict:
+    rules: Rules = getattr(permissions, kind)
     command = command.strip()
     if not command:
         raise ToolError('The command is empty.')
@@ -130,12 +134,12 @@ def decide(command: str, permissions: Permissions) -> Verdict:
     whole = normalize(command)
     reordered = [kubectl_verb_first(part) for part in parts]
     for text in [whole, *parts, *reordered]:
-        rule = _matches(text, permissions.command.deny)
+        rule = _matches(text, rules.deny)
         if rule:
             return Verdict('deny', f'matches the deny rule "{rule}"', parts)
     if UNSAFE.search(command):
         return Verdict('ask', 'uses redirection or command substitution', parts)
-    allow = permissions.command.allow
+    allow = rules.allow
     if parts and all(_matches(part, allow) or _matches(kubectl_verb_first(part), allow) for part in parts):
         return Verdict('allow', 'every part matches an allow rule', parts)
     return Verdict('ask', 'not covered by the allow rules', parts)

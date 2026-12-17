@@ -61,6 +61,23 @@ class Kube:
             f'logs of {namespace}/{pod}', self.core.read_namespaced_pod_log, pod, namespace, **kwargs,
         )
 
+    async def nodes(self) -> list[Any]:
+        return (await self._call('nodes', self.core.list_node)).items
+
+    async def create_pod(self, namespace: str, pod: Any) -> Any:
+        return await self._call(f'a pod in {namespace}', self.core.create_namespaced_pod, namespace, pod)
+
+    async def read_pod(self, namespace: str, name: str) -> Any:
+        return await self._call(f'pod {namespace}/{name}', self.core.read_namespaced_pod, name, namespace)
+
+    async def pod_logs(self, namespace: str, name: str) -> str:
+        return await self._call(f'logs of {namespace}/{name}', self.core.read_namespaced_pod_log, name, namespace)
+
+    async def delete_pod(self, namespace: str, name: str) -> None:
+        await self._call(
+            f'pod {namespace}/{name}', self.core.delete_namespaced_pod, name, namespace, grace_period_seconds=0,
+        )
+
     async def argocd_applications(self, namespace: str) -> list[dict[str, Any]]:
         result = await self._call(
             'Argo CD applications', self.custom.list_namespaced_custom_object,

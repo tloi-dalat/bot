@@ -5,6 +5,7 @@ from bot.ai.agent import Agent
 from bot.ai.tools import ToolError
 from bot.config import Settings
 from bot.services.github import GitHubApp
+from bot.services.host import Host
 from bot.services.kube import Kube
 from bot.services.memory import Memory, conninfo
 from bot.services.prometheus import Alertmanager, Prometheus
@@ -36,6 +37,7 @@ class Services:
         ))
         self.shell = Shell()
         self._kube: Kube | None = None
+        self.host = Host(lambda: self.kube, settings.host_image)
 
     def start(self) -> None:
         self.repos.start()
