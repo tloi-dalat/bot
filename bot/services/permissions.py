@@ -12,6 +12,8 @@ from bot.ai.tools import ToolError
 Decision = Literal['allow', 'deny', 'ask']
 SEPARATORS = {';', '&&', '||', '|', '&', '\n'}
 UNSAFE = re.compile(r'\$\(|`|<\(|>\(|>|<|\n')
+KUBECTL_VALUE_FLAGS = ('-n', '--namespace', '--context')
+KUBECTL_SWITCHES = ('-A', '--all-namespaces')
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,31 @@ def segments(command: str) -> list[str]:
     return parts
 
 
+def kubectl_verb_first(part: str) -> str:
+    words = part.split(' ')
+    if len(words) < 3 or words[0] != 'kubectl' or not words[1].startswith('-'):
+        return part
+    moved: list[str] = []
+    index = 1
+    while index < len(words) and words[index].startswith('-'):
+        word = words[index]
+        if word in KUBECTL_VALUE_FLAGS and index + 1 < len(words):
+            moved += words[index:index + 2]
+            index += 2
+        elif word in KUBECTL_SWITCHES or word.startswith(('--namespace=', '--context=')) or (
+            word.startswith('-n') and not word.startswith('--') and len(word) > 2
+        ):
+            moved.append(word)
+            index += 1
+        else:
+            return part
+    rest = words[index:]
+    if not rest:
+        return part
+    split = rest.index('--') if '--' in rest else len(rest)
+    return ' '.join([words[0], *rest[:split], *moved, *rest[split:]])
+
+
 def _matches(text: str, rules: tuple[str, ...]) -> str | None:
     for rule in rules:
         if fnmatchcase(text, rule) or fnmatchcase(text, rule.removesuffix(' *')):
@@ -101,12 +128,14 @@ def decide(command: str, permissions: Permissions) -> Verdict:
         raise ToolError('The command is empty.')
     parts = segments(command)
     whole = normalize(command)
-    for text in [whole, *parts]:
+    reordered = [kubectl_verb_first(part) for part in parts]
+    for text in [whole, *parts, *reordered]:
         rule = _matches(text, permissions.command.deny)
         if rule:
             return Verdict('deny', f'matches the deny rule "{rule}"', parts)
     if UNSAFE.search(command):
         return Verdict('ask', 'uses redirection or command substitution', parts)
-    if parts and all(_matches(part, permissions.command.allow) for part in parts):
+    allow = permissions.command.allow
+    if parts and all(_matches(part, allow) or _matches(kubectl_verb_first(part), allow) for part in parts):
         return Verdict('allow', 'every part matches an allow rule', parts)
     return Verdict('ask', 'not covered by the allow rules', parts)

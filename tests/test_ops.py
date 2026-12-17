@@ -60,6 +60,23 @@ def test_permission_decisions(tmp_path):
     assert permissions.segments('a | b && c; d') == ['a', 'b', 'c', 'd']
 
 
+def test_kubectl_flags_before_the_verb(tmp_path):
+    loaded = rules(tmp_path)
+
+    def decision(command):
+        return permissions.decide(command, loaded).decision
+
+    assert decision('kubectl -n platform get pods') == 'allow'
+    assert decision('kubectl --namespace=platform -A get pods -o wide') == 'allow'
+    assert decision('kubectl -nplatform --context dev logs deploy/bot --tail=80 | grep ERROR') == 'allow'
+    assert decision('kubectl -n platform delete pod x') == 'ask'
+    assert decision('kubectl -n platform get secret x -o yaml') == 'deny'
+    assert decision('kubectl --kubeconfig /tmp/k get pods') == 'ask'
+    assert decision('kubectl -n platform') == 'ask'
+    assert permissions.kubectl_verb_first('kubectl -n p exec pod -- ls -l') == 'kubectl exec pod -n p -- ls -l'
+    assert permissions.kubectl_verb_first('kubectl get pods -n p') == 'kubectl get pods -n p'
+
+
 class FakeShell:
     def __init__(self, code=0, out='NAME READY\nsite-1 1/1\npassword=hunter2'):
         self.code, self.out, self.calls = code, out, []
