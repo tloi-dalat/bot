@@ -1,0 +1,10 @@
+[flake8]
+max-line-length = 120
+application-import-names = bot,tests
+import-order-style = pycharm
+enable-extensions = G
+ignore =
+    W504,
+    C814,
+exclude =
+    .venv,
