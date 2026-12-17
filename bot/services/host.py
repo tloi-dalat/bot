@@ -1,4 +1,5 @@
 import asyncio
+import os
 import secrets
 import time
 from collections.abc import Callable
@@ -29,9 +30,12 @@ def host_pod(name: str, node: str, image: str, command: str, timeout: int) -> cl
     container = client.V1Container(
         name='host',
         image=image,
+        image_pull_policy='IfNotPresent',
         command=['chroot', '/host', 'timeout', '-k', '5', str(timeout), '/bin/sh', '-c', command],
         env=[client.V1EnvVar(name=key, value=value) for key, value in env.items()],
-        security_context=client.V1SecurityContext(privileged=True),
+        security_context=client.V1SecurityContext(
+            privileged=True, run_as_user=0, run_as_group=0, run_as_non_root=False,
+        ),
         volume_mounts=[client.V1VolumeMount(name='host', mount_path='/host')],
         resources=client.V1ResourceRequirements(
             requests={'cpu': '10m', 'memory': '16Mi'}, limits={'cpu': '500m', 'memory': '256Mi'},
@@ -76,10 +80,19 @@ def _exit_code(pod: Any) -> int | None:
 
 
 class Host:
-    def __init__(self, kube: Callable[[], Kube], image: str, namespace: str | None = None) -> None:
+    def __init__(self, kube: Callable[[], Kube], namespace: str | None = None, pod_name: str | None = None) -> None:
         self._kube = kube
-        self.image = image
         self.namespace = namespace or own_namespace()
+        self.pod_name = pod_name or os.environ.get('HOSTNAME', '')
+        self._image = ''
+
+    async def image(self) -> str:
+        if not self._image:
+            if not self.pod_name:
+                raise ToolError('Cannot tell which pod the bot runs in, so there is no image for the host pod.')
+            pod = await self._kube().read_pod(self.namespace, self.pod_name)
+            self._image = pod.spec.containers[0].image
+        return self._image
 
     async def nodes(self) -> list[str]:
         return [node.metadata.name for node in await self._kube().nodes()]
@@ -96,8 +109,9 @@ class Host:
 
     async def run(self, command: str, node: str, timeout: int) -> tuple[int | None, str]:
         kube = self._kube()
+        image = await self.image()
         name = f'bot-host-{secrets.token_hex(4)}'
-        await kube.create_pod(self.namespace, host_pod(name, node, self.image, command, timeout))
+        await kube.create_pod(self.namespace, host_pod(name, node, image, command, timeout))
         try:
             deadline = time.monotonic() + timeout + PULL_GRACE
             while True:

@@ -47,7 +47,6 @@ class Settings:
     database_password: str
     database_sslmode: str
     permissions_file: str
-    host_image: str
     oncall: OncallSettings
 
 
@@ -91,7 +90,6 @@ def load() -> Settings:
         database_password=env.str('DATABASE_PASSWORD', ''),
         database_sslmode=env.str('DATABASE_SSLMODE', 'prefer'),
         permissions_file=env.str('PERMISSIONS_FILE', '/config/permissions.yaml'),
-        host_image=env.str('HOST_IMAGE', 'busybox:1.37'),
         oncall=OncallSettings(
             channel_ids=_ids(env, 'ONCALL_CHANNEL_IDS'),
             role_ids=_ids(env, 'ONCALL_ROLE_IDS'),

@@ -37,7 +37,7 @@ class Services:
         ))
         self.shell = Shell()
         self._kube: Kube | None = None
-        self.host = Host(lambda: self.kube, settings.host_image)
+        self.host = Host(lambda: self.kube)
 
     def start(self) -> None:
         self.repos.start()

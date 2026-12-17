@@ -24,7 +24,6 @@ def settings():
         repos_dir='/tmp/repos', repos_sync_interval=600,
         database_host='', database_port=5432, database_name='bot',
         database_user='bot', database_password='', database_sslmode='prefer', permissions_file='',
-        host_image='busybox:1.37',
         oncall=OncallSettings(
             channel_ids=frozenset(), role_ids=frozenset(), user_ids=frozenset(),
             namespaces=('online-judge',), max_tool_calls=15, max_attached_log_lines=5000,

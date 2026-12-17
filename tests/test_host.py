@@ -42,6 +42,9 @@ class FakeKube:
         self.created.append((namespace, pod))
 
     async def read_pod(self, namespace, name):
+        if name == 'bot-7d9f':
+            container = SimpleNamespace(image='ghcr.io/tloi-dalat/platform-bot:0.0.0')
+            return SimpleNamespace(spec=SimpleNamespace(containers=[container]))
         return self.states.pop(0) if len(self.states) > 1 else self.states[0]
 
     async def pod_logs(self, namespace, name):
@@ -52,8 +55,9 @@ class FakeKube:
 
 
 def test_host_pod_spec():
-    pod = host_pod('bot-host-1', 'ypy', 'busybox:1.37', 'timedatectl status', 30)
+    pod = host_pod('bot-host-1', 'ypy', 'ghcr.io/tloi-dalat/platform-bot:0.0.0', 'timedatectl status', 30)
     spec, container = pod.spec, pod.spec.containers[0]
+    assert container.image_pull_policy == 'IfNotPresent' and container.security_context.run_as_user == 0
     assert spec.node_name == 'ypy' and spec.host_pid and spec.host_network and spec.restart_policy == 'Never'
     assert spec.automount_service_account_token is False and spec.volumes[0].host_path.path == '/'
     assert container.security_context.privileged is True
@@ -64,24 +68,27 @@ async def test_host_run_reads_output_and_cleans_up(monkeypatch):
     monkeypatch.setattr(host_module, 'POLL', 0)
     done = SimpleNamespace(exit_code=0)
     kube = FakeKube([status('Pending'), status('Running'), status('Succeeded', terminated=done)])
-    host = Host(lambda: kube, 'busybox:1.37', 'platform')
+    host = Host(lambda: kube, 'platform', 'bot-7d9f')
     assert await host.run('timedatectl status', 'ypy', 30) == (0, 'System clock synchronized: yes')
     namespace, pod = kube.created[0]
     assert namespace == 'platform' and kube.deleted == [pod.metadata.name]
+    assert pod.spec.containers[0].image == 'ghcr.io/tloi-dalat/platform-bot:0.0.0'
 
     kube = FakeKube([status('Failed', terminated=SimpleNamespace(exit_code=124))], 'partial')
-    assert await Host(lambda: kube, 'busybox:1.37', 'platform').run('sleep 99', 'ypy', 1) == (None, 'partial')
+    assert await Host(lambda: kube, 'platform', 'bot-7d9f').run('sleep 99', 'ypy', 1) == (None, 'partial')
 
     pull = SimpleNamespace(reason='ImagePullBackOff', message='not found')
     kube = FakeKube([status('Pending', waiting=pull)])
     with pytest.raises(ToolError, match='ImagePullBackOff'):
-        await Host(lambda: kube, 'busybox:9', 'platform').run('uptime', 'ypy', 5)
+        await Host(lambda: kube, 'platform', 'bot-7d9f').run('uptime', 'ypy', 5)
     assert len(kube.deleted) == 1
 
 
 async def test_pick_node():
-    host = Host(lambda: FakeKube([]), 'busybox:1.37', 'platform')
+    host = Host(lambda: FakeKube([]), 'platform', 'bot-7d9f')
     assert await host.pick_node() == 'ypy'
+    with pytest.raises(ToolError, match='which pod'):
+        await Host(lambda: FakeKube([]), 'platform', '').image()
     with pytest.raises(ToolError, match='No node named'):
         await host.pick_node('other')
 
